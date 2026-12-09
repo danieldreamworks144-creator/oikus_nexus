@@ -798,4 +798,131 @@ beforeAll(async () => {
     const a = await tx.estate.create({ data: { name: "M4", slug: `m4-${now}` } });
     const b = await tx.estate.create({ data: { name: "M4 Other", slug: `m4-o-${now}` } });
     const uA = await tx.unit.create({ data: { estateId: a.id, block: "A", label: "1", displayName: "A1" } });
-    const uB = await tx.unit.create({ data: { estateId: b.id, block: "B", label:
+    const uB = await tx.unit.create({ data: { estateId: b.id, block: "B", label: "1", displayName: "B1" } });
+    const adm = await tx.user.create({ data: { estateId: a.id, phoneE164: "+2349222000001", name: "Admin", role: "ESTATE_ADMIN", status: "ACTIVE" } });
+    const res = await tx.user.create({ data: { estateId: a.id, phoneE164: "+2349222000002", name: "Res", role: "RESIDENT", status: "ACTIVE" } });
+    const oRes = await tx.user.create({ data: { estateId: b.id, phoneE164: "+2349222000003", name: "O", role: "RESIDENT", status: "ACTIVE" } });
+    await tx.householdMember.create({ data: { estateId: a.id, userId: res.id, unitId: uA.id,
+      permissions: { createPass: true, approveWalkin: true, manageMembers: true, raiseAlarm: true } } });
+    await tx.householdMember.create({ data: { estateId: b.id, userId: oRes.id, unitId: uB.id } });
+    return { a: a.id, b: b.id, uA: uA.id, uB: uB.id, adm: adm.id, res: res.id, oRes: oRes.id };
+  });
+  estateId = c.a; otherEstateId = c.b; unitId = c.uA; otherUnitId = c.uB;
+  adminId = c.adm; residentId = c.res; otherResidentId = c.oRes;
+
+  const secret = process.env.JWT_ACCESS_SECRET!;
+  const sign = (sub: string, eId: string, role: string) =>
+    jwt.sign({ sub, estateId: eId, role, jti: `t-${sub}-${Date.now()}` }, { secret, expiresIn: "15m" });
+  adminToken = sign(adminId, estateId, "ESTATE_ADMIN");
+  residentToken = sign(residentId, estateId, "RESIDENT");
+  otherResidentToken = sign(otherResidentId, otherEstateId, "RESIDENT");
+});
+
+afterAll(async () => {
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+    await tx.estate.deleteMany({ where: { id: { in: [estateId, otherEstateId] } } });
+  });
+  await app.close();
+});
+
+describe("M4 / Create pass", () => {
+  it("creates in under 30s (acceptance A2)", async () => {
+    const t0 = Date.now();
+    const res = await request(app.getHttpServer()).post("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`)
+      .send({
+        unitId, guestName: "Ada Okafor", guestPhone: "+2349222009999",
+        purpose: "Family visit", guestsCount: 2,
+        validFrom: new Date(Date.now() + 3_600_000).toISOString(),
+        validTo: new Date(Date.now() + 5 * 3_600_000).toISOString()
+      }).expect(201);
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(res.body.code).toMatch(/^\d{6}$/);
+    expect(res.body.qrPayload).toBeTruthy();
+    expect(res.body.whatsappUrl).toContain("wa.me");
+  });
+
+  it("QR signature verifies with public key", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`).expect(200);
+    const pass = list.body[0];
+    const pubPem = readFileSync(process.env.QR_PUBLIC_KEY_PATH!, "utf8");
+    const publicKey = createPublicKey(pubPem);
+    const { payload, sig } = JSON.parse(pass.qrPayload);
+    const data = Buffer.from(JSON.stringify(canonicalize(payload)));
+    expect(edVerify(null, data, publicKey, Buffer.from(sig, "base64"))).toBe(true);
+    expect(payload.passId).toBe(pass.id);
+  });
+
+  it("rejects invalid window", async () => {
+    await request(app.getHttpServer()).post("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`)
+      .send({ unitId, guestName: "X",
+              validFrom: new Date(Date.now() + 3_600_000).toISOString(),
+              validTo: new Date(Date.now()).toISOString() }).expect(400);
+  });
+
+  it("rejects unit you don't belong to", async () => {
+    await request(app.getHttpServer()).post("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`)
+      .send({ unitId: otherUnitId, guestName: "X",
+              validFrom: new Date(Date.now() + 3_600_000).toISOString(),
+              validTo: new Date(Date.now() + 7_200_000).toISOString() }).expect(404);
+  });
+});
+
+describe("M4 / Cross-tenant", () => {
+  it("other estate resident sees no passes", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${otherResidentToken}`).expect(200);
+    expect(list.body).toHaveLength(0);
+  });
+  it("other resident cannot revoke", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`).expect(200);
+    await request(app.getHttpServer()).post(`/api/v1/passes/${list.body[0].id}/revoke`)
+      .set("Authorization", `Bearer ${otherResidentToken}`).expect(404);
+  });
+  it("admin sees all passes", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${adminToken}`).expect(200);
+    expect(list.body.length).toBeGreaterThan(0);
+  });
+});
+
+describe("M4 / Revocation", () => {
+  it("owner revokes; idempotent", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes?status=ACTIVE")
+      .set("Authorization", `Bearer ${residentToken}`).expect(200);
+    const id = list.body[0].id;
+    const r1 = await request(app.getHttpServer()).post(`/api/v1/passes/${id}/revoke`)
+      .set("Authorization", `Bearer ${residentToken}`).expect(201);
+    expect(r1.body.status).toBe("REVOKED");
+    const r2 = await request(app.getHttpServer()).post(`/api/v1/passes/${id}/revoke`)
+      .set("Authorization", `Bearer ${residentToken}`).expect(201);
+    expect(r2.body.status).toBe("REVOKED");
+  });
+});
+
+describe("M4 / Audit", () => {
+  it("PASS_CREATED and PASS_REVOKED logged", async () => {
+    const logs = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+      return tx.auditLog.findMany({ where: { estateId, action: { in: ["PASS_CREATED", "PASS_REVOKED"] } } });
+    });
+    expect(logs.some((l) => l.action === "PASS_CREATED")).toBe(true);
+    expect(logs.some((l) => l.action === "PASS_REVOKED")).toBe(true);
+  });
+});
+EOF
+
+echo ""
+echo "✅ m04.sh applied."
+echo ""
+echo "Run:"
+echo "  pnpm install"
+echo "  pnpm --filter @oikusnexus/api exec prisma migrate dev --name add_cascade_deletes"
+echo "  pnpm --filter @oikusnexus/api exec prisma generate"
+echo "  test -f apps/api/secrets/qr-private.pem || pnpm --filter @oikusnexus/api keys:gen"
+echo "  pnpm --filter @oikusnexus/api test"
