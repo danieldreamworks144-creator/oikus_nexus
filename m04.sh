@@ -1,565 +1,416 @@
 #!/usr/bin/env bash
 # =============================================================
-# OikusNexus — m05.sh  (Milestone 5, patched)
-# Verify + walk-in + approve/deny + ENTER + checkin/out + WebSocket
-# Fixes findings #2 (audit-in-tx), #3 (single-use), #4 (enteredAt)
-# Run from oikusnexus/ root:  chmod +x m05.sh && ./m05.sh
+# OikusNexus — m04.sh  (Milestone 4, corrected)
+# Guest passes: signed QR, share links, revocation, verify
+# Fixes: audit-in-transaction for PASS_CREATED + PASS_REVOKED
+# Prereq: oikusnexus-bootstrap.sh + m03.sh
+# Run from oikusnexus/ root:  chmod +x m04.sh && ./m04.sh
 # =============================================================
 set -euo pipefail
 
-if [ ! -f "apps/api/src/passes/passes.service.ts" ]; then
-  echo "Run from oikusnexus/ root; M4 first." >&2; exit 1
+# Correct pre-flight check: m03 leaves a units module behind
+if [ ! -d "apps/api/src/units" ]; then
+  echo "m03 must be applied first (Run from oikusnexus/ root)." >&2
+  exit 1
 fi
 
-echo "→ M5: verify + walk-in + enter + WebSocket (patched)"
+# Refuse to run if a stale passes/ directory exists — that means m05 was run first
+if [ -d "apps/api/src/passes" ]; then
+  echo "apps/api/src/passes/ already exists — you may have run m05 before m04. Delete the folder and re-run m04." >&2
+  exit 1
+fi
 
-# ── Deps ──
-node - <<'JS'
-const fs = require("fs");
-const p = "apps/api/package.json";
-const j = JSON.parse(fs.readFileSync(p, "utf8"));
-j.dependencies = j.dependencies || {};
-j.dependencies["@nestjs/websockets"] = "^10.4.4";
-j.dependencies["@nestjs/platform-socket.io"] = "^10.4.4";
-j.dependencies["socket.io"] = "^4.7.5";
-j.devDependencies = j.devDependencies || {};
-j.devDependencies["socket.io-client"] = "^4.7.5";
-fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
-JS
+echo "→ M4: guest passes"
 
-# ── Shared types ──
-cat > packages/shared/src/visit.ts <<'EOF'
-export interface VisitEvent {
-  visitId: string; unitId: string; visitorName: string;
-  photoUrl?: string | null;
-  approvalStatus: "PENDING" | "APPROVED" | "DENIED" | "NO_RESPONSE";
-  checkInAt: string; enteredAt: string | null; checkOutAt: string | null;
+# ── 1. Shared payload type ──
+cat > packages/shared/src/pass.ts <<'EOF'
+export interface PassPayload {
+  v: 1; pid: string; eid: string; uid: string;
+  from: string; to: string; code: string; n: string;
 }
 EOF
-grep -q '"./visit"' packages/shared/src/index.ts 2>/dev/null || echo 'export * from "./visit";' >> packages/shared/src/index.ts
+grep -q '"./pass"' packages/shared/src/index.ts 2>/dev/null || echo 'export * from "./pass";' >> packages/shared/src/index.ts
 
-# ── Notifications ──
-mkdir -p apps/api/src/notifications/adapters
+# ── 2. Directory scaffolding ──
+mkdir -p apps/api/src/passes/dto
 
-cat > apps/api/src/notifications/types.ts <<'EOF'
-export interface NotificationPayload { title: string; body: string; data?: Record<string, string>; }
-export interface NotificationAdapter { send(userId: string, payload: NotificationPayload): Promise<void>; }
-EOF
-
-cat > apps/api/src/notifications/adapters/console.adapter.ts <<'EOF'
-import { Logger } from "@nestjs/common";
-import type { NotificationAdapter, NotificationPayload } from "../types";
-export class ConsoleNotificationAdapter implements NotificationAdapter {
-  private readonly log = new Logger("Notif[console]");
-  async send(userId: string, p: NotificationPayload): Promise<void> {
-    this.log.log(`→ user ${userId} | ${p.title} — ${p.body}`);
-  }
-}
-EOF
-
-cat > apps/api/src/notifications/notifications.service.ts <<'EOF'
+# ── 3. QR service ──
+cat > apps/api/src/passes/qr.service.ts <<'EOF'
 import { Injectable, Logger } from "@nestjs/common";
-import { ConsoleNotificationAdapter } from "./adapters/console.adapter";
-import type { NotificationPayload } from "./types";
+import { readFileSync } from "fs";
+import {
+  createPrivateKey, createPublicKey, sign as edSign, verify as edVerify,
+  type KeyObject
+} from "crypto";
+
+function canonicalize(o: any): any {
+  if (Array.isArray(o)) return o.map(canonicalize);
+  if (o && typeof o === "object") {
+    return Object.keys(o).sort().reduce((acc, k) => {
+      acc[k] = canonicalize(o[k]);
+      return acc;
+    }, {} as any);
+  }
+  return o;
+}
 
 @Injectable()
-export class NotificationsService {
-  private readonly log = new Logger(NotificationsService.name);
-  private readonly adapter = new ConsoleNotificationAdapter();
+export class QrService {
+  private readonly log = new Logger(QrService.name);
+  private readonly privateKey: KeyObject | null = tryLoad(process.env.QR_PRIVATE_KEY_PATH, "private");
+  private readonly publicKey: KeyObject | null = tryLoad(process.env.QR_PUBLIC_KEY_PATH, "public");
 
-  async notifyUser(userId: string, payload: NotificationPayload): Promise<void> {
-    try { await this.adapter.send(userId, payload); }
-    catch (e) { this.log.error(`notifyUser(${userId}) failed: ${(e as Error).message}`); }
+  sign(payload: Record<string, unknown>): string {
+    if (!this.privateKey) throw new Error("QR_PRIVATE_KEY_PATH not configured");
+    const data = Buffer.from(JSON.stringify(canonicalize(payload)));
+    const sig = edSign(null, data, this.privateKey);
+    return JSON.stringify({ payload, sig: sig.toString("base64") });
   }
-  async notifyMany(userIds: string[], payload: NotificationPayload): Promise<void> {
-    await Promise.all(userIds.map((id) => this.notifyUser(id, payload)));
-  }
-}
-EOF
 
-cat > apps/api/src/notifications/notifications.module.ts <<'EOF'
-import { Global, Module } from "@nestjs/common";
-import { NotificationsService } from "./notifications.service";
-@Global()
-@Module({ providers: [NotificationsService], exports: [NotificationsService] })
-export class NotificationsModule {}
-EOF
-
-# ── WebSocket gateway ──
-mkdir -p apps/api/src/visits/dto
-
-cat > apps/api/src/visits/visits.gateway.ts <<'EOF'
-import { Logger } from "@nestjs/common";
-import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway, WebSocketServer } from "@nestjs/websockets";
-import { JwtService } from "@nestjs/jwt";
-import type { Server, Socket } from "socket.io";
-
-@WebSocketGateway({ cors: { origin: "*" } })
-export class VisitsGateway implements OnGatewayConnection, OnGatewayDisconnect {
-  private readonly log = new Logger(VisitsGateway.name);
-  @WebSocketServer() server!: Server;
-
-  constructor(private readonly jwt: JwtService) {}
-
-  async handleConnection(client: Socket): Promise<void> {
-    const token: string | undefined =
-      (client.handshake.auth?.token as string | undefined) ??
-      (client.handshake.headers.authorization?.replace(/^Bearer\s+/i, "") as string | undefined);
-    if (!token) { client.disconnect(); return; }
+  verify(signed: string): { valid: boolean; payload?: any; reason?: string } {
+    if (!this.publicKey) return { valid: false, reason: "no_public_key" };
     try {
-      const payload = await this.jwt.verifyAsync(token, { secret: process.env.JWT_ACCESS_SECRET });
-      client.data.user = { userId: payload.sub, estateId: payload.estateId, role: payload.role };
-      if (payload.estateId) await client.join(`estate:${payload.estateId}`);
-      if (payload.sub) await client.join(`user:${payload.sub}`);
-    } catch { client.disconnect(); }
+      const { payload, sig } = JSON.parse(signed);
+      const data = Buffer.from(JSON.stringify(canonicalize(payload)));
+      const ok = edVerify(null, data, this.publicKey, Buffer.from(sig, "base64"));
+      return ok ? { valid: true, payload } : { valid: false, reason: "bad_signature" };
+    } catch {
+      return { valid: false, reason: "parse_error" };
+    }
   }
-  handleDisconnect() {}
+}
 
-  emitToUser(userId: string, event: string, payload: unknown): void {
-    this.server?.to(`user:${userId}`).emit(event, payload);
-  }
-  emitToEstate(estateId: string, event: string, payload: unknown): void {
-    this.server?.to(`estate:${estateId}`).emit(event, payload);
+function tryLoad(path: string | undefined, kind: "private" | "public"): KeyObject | null {
+  if (!path) return null;
+  try {
+    const pem = readFileSync(path, "utf8");
+    return kind === "private" ? createPrivateKey(pem) : createPublicKey(pem);
+  } catch {
+    return null;
   }
 }
 EOF
 
-# ── DTOs ──
-cat > apps/api/src/visits/dto/walkin.dto.ts <<'EOF'
-import { IsOptional, IsString, IsUUID, Length } from "class-validator";
-export class WalkinDto {
+# ── 4. DTOs ──
+cat > apps/api/src/passes/dto/create-pass.dto.ts <<'EOF'
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Length, Max, Min } from "class-validator";
+export class CreatePassDto {
   @IsUUID() unitId!: string;
-  @IsString() @Length(1, 120) visitorName!: string;
-  @IsOptional() @IsString() phone?: string;
+  @IsString() @Length(1, 120) guestName!: string;
+  @IsOptional() @IsString() guestPhone?: string;
   @IsOptional() @IsString() @Length(0, 300) purpose?: string;
-  @IsOptional() @IsString() photoUrl?: string;
-  @IsOptional() @IsString() @Length(0, 20) vehiclePlate?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(50) guestsCount?: number;
+  @IsISO8601() validFrom!: string;
+  @IsISO8601() validTo!: string;
+  @IsOptional() @IsIn(["ONE_TIME", "RECURRING"]) type?: "ONE_TIME" | "RECURRING";
 }
 EOF
 
-cat > apps/api/src/visits/dto/checkin.dto.ts <<'EOF'
-import { IsOptional, IsString, IsUUID, Length } from "class-validator";
-export class CheckinDto {
-  @IsOptional() @IsUUID() passId?: string;
+cat > apps/api/src/passes/dto/verify-pass.dto.ts <<'EOF'
+import { IsOptional, IsString, Length } from "class-validator";
+export class VerifyPassDto {
+  @IsOptional() @IsString() qrPayload?: string;
   @IsOptional() @IsString() @Length(6, 6) code?: string;
-  @IsOptional() @IsString() vehiclePlate?: string;
+  @IsOptional() @IsString() passId?: string;
 }
 EOF
 
-# ── Visits service (patched: audit-in-tx + single-use + enteredAt + /enter) ──
-cat > apps/api/src/visits/visits.service.ts <<'EOF'
+# ── 5. Passes service (audit-in-transaction) ──
+cat > apps/api/src/passes/passes.service.ts <<'EOF'
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { withTenant } from "../prisma/tenant";
-import { NotificationsService } from "../notifications/notifications.service";
-import { VisitsGateway } from "./visits.gateway";
-import { WalkinDto } from "./dto/walkin.dto";
-import { CheckinDto } from "./dto/checkin.dto";
+import { QrService } from "./qr.service";
+import { CreatePassDto } from "./dto/create-pass.dto";
+
+const PUBLIC_APP_URL = process.env.PUBLIC_APP_URL || "https://app.oikusnexus.dev";
 
 @Injectable()
-export class VisitsService {
-  constructor(
-    private gateway: VisitsGateway,
-    private notify: NotificationsService
-  ) {}
+export class PassesService {
+  constructor(private qr: QrService) {}
 
-  // ── Walk-in: audit-in-transaction; enteredAt stays NULL until guard confirms entry ──
-  async walkin(estateId: string, guardId: string, dto: WalkinDto, ip: string) {
-    const unit = await withTenant(estateId, (tx) =>
-      tx.unit.findFirst({ where: { id: dto.unitId, estateId, deletedAt: null } })
-    );
-    if (!unit) throw new NotFoundException("Unit not found");
-
-    const members = await withTenant(estateId, (tx) =>
-      tx.householdMember.findMany({ where: { unitId: dto.unitId, estateId } })
-    );
-    if (members.length === 0) throw new BadRequestException("No residents on this unit");
-    const owner = members.find((m) => m.relationship === "owner") ?? members[0];
-
-    const visit = await withTenant(estateId, async (tx) => {
-      const v = await tx.visitLog.create({
-        data: {
-          estateId, unitId: dto.unitId,
-          visitorName: dto.visitorName, phone: dto.phone, photoUrl: dto.photoUrl,
-          purpose: dto.purpose, hostUserId: owner.userId, vehiclePlate: dto.vehiclePlate,
-          loggedBy: guardId, approvalStatus: "PENDING", checkInAt: new Date()
-        }
-      });
-      await tx.auditLog.create({
-        data: {
-          estateId, actorId: guardId, actorRole: "GUARD",
-          action: "WALKIN_LOGGED", entityType: "VisitLog", entityId: v.id,
-          after: { visitorName: v.visitorName, unitId: v.unitId }, ip
-        }
-      });
-      return v;
-    });
-
-    const ev = {
-      visitId: visit.id, unitId: visit.unitId, visitorName: visit.visitorName,
-      photoUrl: visit.photoUrl, approvalStatus: visit.approvalStatus,
-      checkInAt: visit.checkInAt.toISOString(), enteredAt: null, checkOutAt: null
-    };
-    for (const m of members) {
-      this.gateway.emitToUser(m.userId, "visit:pending", ev);
-      this.notify.notifyUser(m.userId, {
-        title: "Visitor at the gate",
-        body: dto.visitorName + " is at " + unit.displayName,
-        data: { visitId: visit.id, type: "walkin" }
-      }).catch(() => {});
+  private async generateUniqueCode(estateId: string): Promise<string> {
+    for (let i = 0; i < 10; i++) {
+      const code = String(Math.floor(100_000 + Math.random() * 900_000));
+      const exists = await withTenant(estateId, (tx) =>
+        tx.guestPass.findFirst({ where: { estateId, code, status: "ACTIVE", validTo: { gt: new Date() } } })
+      );
+      if (!exists) return code;
     }
-    return visit;
+    throw new Error("Could not generate unique pass code");
   }
 
-  async approve(estateId: string, userId: string, visitId: string, ip: string) {
-    return this.respond(estateId, userId, visitId, "APPROVED", ip);
-  }
-  async deny(estateId: string, userId: string, visitId: string, ip: string) {
-    return this.respond(estateId, userId, visitId, "DENIED", ip);
-  }
+  async create(estateId: string, userId: string, dto: CreatePassDto, ip: string) {
+    const from = new Date(dto.validFrom);
+    const to = new Date(dto.validTo);
+    if (isNaN(from.getTime()) || isNaN(to.getTime())) throw new BadRequestException("Invalid dates");
+    if (to <= from) throw new BadRequestException("validTo must be after validFrom");
+    if (to.getTime() - from.getTime() > 1000 * 60 * 60 * 24 * 30) throw new BadRequestException("Max 30 days");
 
-  private async respond(estateId: string, userId: string, visitId: string, to: "APPROVED" | "DENIED", ip: string) {
-    const visit = await withTenant(estateId, (tx) =>
-      tx.visitLog.findFirst({ where: { id: visitId, estateId } })
-    );
-    if (!visit) throw new NotFoundException("Visit not found");
-    if (visit.approvalStatus !== "PENDING") throw new BadRequestException("Visit already " + visit.approvalStatus);
+    const membership = await withTenant(estateId, async (tx) => {
+      const unit = await tx.unit.findFirst({ where: { id: dto.unitId, estateId, deletedAt: null } });
+      if (!unit) throw new NotFoundException("Unit not found");
+      return tx.householdMember.findUnique({ where: { userId_unitId: { userId, unitId: dto.unitId } } });
+    });
+    const user = await withTenant(estateId, (tx) => tx.user.findUnique({ where: { id: userId } }));
+    if (!user) throw new ForbiddenException();
+    const isAdmin = user.role === "ESTATE_ADMIN";
+    if (!isAdmin && !membership) throw new ForbiddenException("Not a member of this unit");
+    if (!isAdmin && membership) {
+      const perms = (membership.permissions as any) || {};
+      if (perms.createPass === false) throw new ForbiddenException("No permission to create passes");
+    }
 
-    const m = await withTenant(estateId, (tx) =>
-      tx.householdMember.findUnique({ where: { userId_unitId: { userId, unitId: visit.unitId } } })
-    );
-    if (!m) throw new ForbiddenException("Not your unit");
-    const perms = (m.permissions as any) ?? {};
-    if (perms.approveWalkin === false) throw new ForbiddenException("No permission to approve");
+    const code = await this.generateUniqueCode(estateId);
 
-    const updated = await withTenant(estateId, async (tx) => {
-      const u = await tx.visitLog.update({
-        where: { id: visitId },
-        data: { approvalStatus: to, approvalRespondedAt: new Date() }
-      });
-      await tx.auditLog.create({
+    const pass = await withTenant(estateId, (tx) =>
+      tx.guestPass.create({
         data: {
-          estateId, actorId: userId, actorRole: "RESIDENT",
-          action: to === "APPROVED" ? "VISIT_APPROVED" : "VISIT_DENIED",
-          entityType: "VisitLog", entityId: visitId, ip
+          estateId, unitId: dto.unitId, createdBy: userId,
+          guestName: dto.guestName, guestPhone: dto.guestPhone,
+          purpose: dto.purpose, guestsCount: dto.guestsCount ?? 1,
+          validFrom: from, validTo: to, type: (dto.type ?? "ONE_TIME") as any,
+          code, qrPayload: "pending", status: "ACTIVE"
         }
-      });
-      return u;
-    });
-
-    this.gateway.emitToEstate(estateId, to === "APPROVED" ? "visit:approved" : "visit:denied", {
-      visitId: updated.id, approvalStatus: updated.approvalStatus, respondedBy: userId
-    });
-    return updated;
-  }
-
-  // ── Enter: NEW endpoint, separates approval from physical entry ──
-  async enter(estateId: string, guardId: string, visitId: string, ip: string) {
-    const visit = await withTenant(estateId, (tx) =>
-      tx.visitLog.findFirst({ where: { id: visitId, estateId } })
-    );
-    if (!visit) throw new NotFoundException("Visit not found");
-    if (visit.approvalStatus !== "APPROVED") {
-      throw new BadRequestException("Cannot enter: visitor is " + visit.approvalStatus);
-    }
-    if (visit.enteredAt) return { ok: true, alreadyEntered: true, visit };
-
-    const updated = await withTenant(estateId, async (tx) => {
-      const u = await tx.visitLog.update({
-        where: { id: visitId },
-        data: { enteredAt: new Date() }
-      });
-      await tx.auditLog.create({
-        data: {
-          estateId, actorId: guardId, actorRole: "GUARD",
-          action: "VISIT_ENTERED", entityType: "VisitLog", entityId: visitId, ip
-        }
-      });
-      return u;
-    });
-
-    this.gateway.emitToEstate(estateId, "visit:entered", {
-      visitId: updated.id, unitId: updated.unitId,
-      enteredAt: updated.enteredAt!.toISOString()
-    });
-    if (updated.hostUserId) {
-      this.notify.notifyUser(updated.hostUserId, {
-        title: "Your guest has entered",
-        body: updated.visitorName + " is inside",
-        data: { type: "guest_entered", visitId: updated.id }
-      }).catch(() => {});
-    }
-    return { ok: true, visit: updated };
-  }
-
-  // ── Check-in pass: single-use enforced by DB unique index; audit-in-tx ──
-  async checkinPass(estateId: string, guardId: string, dto: CheckinDto, ip: string) {
-    if (!dto.passId && !dto.code) throw new BadRequestException("Provide passId or code");
-    const pass = await withTenant(estateId, (tx) => {
-      if (dto.passId) return tx.guestPass.findFirst({ where: { id: dto.passId, estateId } });
-      return tx.guestPass.findFirst({ where: { estateId, code: dto.code } });
-    });
-    if (!pass) throw new NotFoundException("Pass not found");
-    const now = new Date();
-    if (pass.status !== "ACTIVE") throw new BadRequestException("Pass " + pass.status.toLowerCase());
-    if (now < pass.validFrom) throw new BadRequestException("Pass not yet valid");
-    if (now > pass.validTo) throw new BadRequestException("Pass expired");
-
-    // Idempotent: return the visit if this pass was already checked in
-    const existing = await withTenant(estateId, (tx) =>
-      tx.visitLog.findFirst({ where: { passId: pass.id, estateId } })
-    );
-    if (existing) return { ok: true, alreadyCheckedIn: true, visit: existing };
-
-    try {
-      const visit = await withTenant(estateId, async (tx) => {
-        const v = await tx.visitLog.create({
-          data: {
-            estateId, unitId: pass.unitId, visitorName: pass.guestName, purpose: pass.purpose,
-            hostUserId: pass.createdBy, passId: pass.id, vehiclePlate: dto.vehiclePlate,
-            loggedBy: guardId, approvalStatus: "APPROVED",
-            approvalRespondedAt: now, checkInAt: now, enteredAt: now
-          }
-        });
-        await tx.auditLog.create({
-          data: {
-            estateId, actorId: guardId, actorRole: "GUARD",
-            action: "PASS_CHECKED_IN", entityType: "VisitLog", entityId: v.id,
-            after: { passId: pass.id }, ip
-          }
-        });
-        return v;
-      });
-
-      this.gateway.emitToEstate(estateId, "visit:checked_in", {
-        visitId: visit.id, passId: pass.id, visitorName: visit.visitorName,
-        unitId: visit.unitId, checkInAt: visit.checkInAt.toISOString()
-      });
-      if (visit.hostUserId) {
-        this.notify.notifyUser(visit.hostUserId, {
-          title: "Your guest has arrived",
-          body: visit.visitorName + " checked in",
-          data: { type: "guest_has_arrived", visitId: visit.id }
-        }).catch(() => {});
-      }
-      return visit;
-    } catch (e: any) {
-      // Unique index on passId caught a concurrent check-in
-      if (e.code === "P2002" || (e.message && e.message.includes("one_time_pass_single_use"))) {
-        const race = await withTenant(estateId, (tx) =>
-          tx.visitLog.findFirst({ where: { passId: pass.id, estateId } })
-        );
-        if (race) return { ok: true, alreadyCheckedIn: true, visit: race };
-      }
-      throw e;
-    }
-  }
-
-  // ── Check-out: audit-in-transaction ──
-  async checkout(estateId: string, guardId: string, visitId: string, ip: string) {
-    const visit = await withTenant(estateId, (tx) =>
-      tx.visitLog.findFirst({ where: { id: visitId, estateId } })
-    );
-    if (!visit) throw new NotFoundException("Visit not found");
-    if (visit.checkOutAt) return { ok: true, alreadyCheckedOut: true, visit };
-
-    const updated = await withTenant(estateId, async (tx) => {
-      const u = await tx.visitLog.update({
-        where: { id: visitId },
-        data: { checkOutAt: new Date() }
-      });
-      await tx.auditLog.create({
-        data: {
-          estateId, actorId: guardId, actorRole: "GUARD",
-          action: "VISIT_CHECKED_OUT", entityType: "VisitLog", entityId: visitId, ip
-        }
-      });
-      return u;
-    });
-    this.gateway.emitToEstate(estateId, "visit:checked_out", {
-      visitId: updated.id, unitId: updated.unitId,
-      checkOutAt: updated.checkOutAt!.toISOString()
-    });
-    if (updated.hostUserId) {
-      this.notify.notifyUser(updated.hostUserId, {
-        title: "Your guest has left",
-        body: updated.visitorName + " checked out",
-        data: { type: "guest_has_left", visitId: updated.id }
-      }).catch(() => {});
-    }
-    return { ok: true, visit: updated };
-  }
-
-  // ── Inside-now: filter on enteredAt, not approvalStatus ──
-  async insideNow(estateId: string) {
-    return withTenant(estateId, (tx) =>
-      tx.visitLog.findMany({
-        where: { estateId, enteredAt: { not: null }, checkOutAt: null },
-        orderBy: { enteredAt: "desc" }
       })
     );
-  }
-}
-EOF
 
-# ── Sweeper (unchanged) ──
-cat > apps/api/src/visits/approval-sweeper.service.ts <<'EOF'
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
-import { PrismaService } from "../common/prisma/prisma.service";
-import { VisitsGateway } from "./visits.gateway";
-
-@Injectable()
-export class ApprovalSweeper implements OnModuleInit, OnModuleDestroy {
-  private readonly log = new Logger(ApprovalSweeper.name);
-  private handle: NodeJS.Timeout | null = null;
-  constructor(private prisma: PrismaService, private gateway: VisitsGateway) {}
-  onModuleInit(): void {
-    const ms = Number(process.env.SWEEPER_INTERVAL_MS ?? 0);
-    if (ms > 0) this.handle = setInterval(() => this.sweep().catch((e) => this.log.error(e.message)), ms);
-  }
-  onModuleDestroy(): void { if (this.handle) clearInterval(this.handle); }
-
-  async sweep(): Promise<{ swept: number }> {
-    const now = new Date();
-    const estates = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      return tx.estate.findMany({ where: { deletedAt: null } });
+    const finalQr = this.qr.sign({
+      v: 1, passId: pass.id, estateId, unitId: dto.unitId, code,
+      guestName: dto.guestName, validFrom: from.toISOString(), validTo: to.toISOString(),
+      issuedAt: pass.createdAt.toISOString()
     });
-    let swept = 0;
-    for (const estate of estates) {
-      const settings = (estate.settings as any) ?? {};
-      const timeout = Number(settings.approvalTimeoutSeconds ?? 120);
-      const policy = settings.walkinPolicy ?? "guard_discretion";
-      const cutoff = new Date(now.getTime() - timeout * 1000);
-      const expired = await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-        return tx.visitLog.findMany({
-          where: { estateId: estate.id, approvalStatus: "PENDING", createdAt: { lt: cutoff } }
-        });
+
+    // Pass update AND audit entry in the SAME transaction
+    const updated = await withTenant(estateId, async (tx) => {
+      const u = await tx.guestPass.update({ where: { id: pass.id }, data: { qrPayload: finalQr } });
+      await tx.auditLog.create({
+        data: {
+          estateId, actorId: userId, actorRole: user.role,
+          action: "PASS_CREATED", entityType: "GuestPass", entityId: pass.id,
+          after: { guestName: dto.guestName, code, validFrom: from, validTo: to }, ip
+        }
       });
-      for (const v of expired) {
-        let newStatus: "NO_RESPONSE" | "DENIED" | "APPROVED" = "NO_RESPONSE";
-        if (policy === "auto_deny") newStatus = "DENIED";
-        else if (policy === "auto_allow") newStatus = "APPROVED";
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-          await tx.visitLog.update({
-            where: { id: v.id },
-            data: { approvalStatus: newStatus, approvalRespondedAt: now }
-          });
-        });
-        this.gateway.emitToEstate(estate.id, "visit:timeout", { visitId: v.id, newStatus });
-        swept++;
-      }
+      return u;
+    });
+
+    return this.withShareLinks(updated);
+  }
+
+  async list(estateId: string, userId: string, role: string, status?: string) {
+    return withTenant(estateId, async (tx) => {
+      const where: any = { estateId, deletedAt: null };
+      if (role === "RESIDENT" || role === "HOUSEHOLD_MEMBER") where.createdBy = userId;
+      if (status) where.status = status;
+      const passes = await tx.guestPass.findMany({ where, orderBy: { createdAt: "desc" }, take: 200 });
+      return passes.map((p) => this.withShareLinks(p));
+    });
+  }
+
+  async get(estateId: string, userId: string, role: string, passId: string) {
+    const pass = await withTenant(estateId, (tx) =>
+      tx.guestPass.findFirst({ where: { id: passId, estateId, deletedAt: null } })
+    );
+    if (!pass) throw new NotFoundException("Pass not found");
+    const ok = ["ESTATE_ADMIN", "SUPERVISOR", "GUARD"].includes(role) || pass.createdBy === userId;
+    if (!ok) throw new ForbiddenException();
+    return this.withShareLinks(pass);
+  }
+
+  async revoke(estateId: string, userId: string, role: string, passId: string, ip: string) {
+    const pass = await withTenant(estateId, (tx) =>
+      tx.guestPass.findFirst({ where: { id: passId, estateId, deletedAt: null } })
+    );
+    if (!pass) throw new NotFoundException("Pass not found");
+    const isOwner = pass.createdBy === userId;
+    const isAdmin = role === "ESTATE_ADMIN" || role === "SUPERVISOR";
+    if (!isOwner && !isAdmin) throw new ForbiddenException();
+    if (pass.status !== "ACTIVE") return { ok: true, status: pass.status };
+
+    const updated = await withTenant(estateId, async (tx) => {
+      const u = await tx.guestPass.update({ where: { id: passId }, data: { status: "REVOKED" } });
+      await tx.auditLog.create({
+        data: {
+          estateId, actorId: userId, actorRole: role,
+          action: "PASS_REVOKED", entityType: "GuestPass", entityId: passId, ip
+        }
+      });
+      return u;
+    });
+    return { ok: true, status: updated.status };
+  }
+
+  async verify(estateId: string, dto: { qrPayload?: string; code?: string; passId?: string }) {
+    let payload: any;
+    if (dto.qrPayload) {
+      const res = this.qr.verify(dto.qrPayload);
+      if (!res.valid) return { valid: false, reason: res.reason ?? "bad_signature" };
+      payload = res.payload;
     }
-    return { swept };
+    const pass = await withTenant(estateId, (tx) => {
+      if (dto.passId) return tx.guestPass.findFirst({ where: { id: dto.passId, estateId } });
+      if (payload?.passId) return tx.guestPass.findFirst({ where: { id: payload.passId, estateId } });
+      if (dto.code) return tx.guestPass.findFirst({ where: { estateId, code: dto.code } });
+      return null;
+    });
+    if (!pass) return { valid: false, reason: "not_found" };
+    const now = new Date();
+    if (pass.status !== "ACTIVE") return { valid: false, reason: "revoked", pass };
+    if (now < pass.validFrom) return { valid: false, reason: "not_yet_valid", pass };
+    if (now > pass.validTo) return { valid: false, reason: "expired", pass };
+    const unit = await withTenant(estateId, (tx) => tx.unit.findUnique({ where: { id: pass.unitId } }));
+    return {
+      valid: true, reason: null,
+      pass: { id: pass.id, unitId: pass.unitId, guestName: pass.guestName,
+              validFrom: pass.validFrom, validTo: pass.validTo,
+              code: pass.code, status: pass.status, guestsCount: pass.guestsCount },
+      unit: unit ? { id: unit.id, block: unit.block, label: unit.label, displayName: unit.displayName } : null
+    };
+  }
+
+  private withShareLinks(pass: any) {
+    const shareUrl = `${PUBLIC_APP_URL}/p/${pass.id}?d=${encodeURIComponent(pass.qrPayload)}`;
+    const whatsappText = encodeURIComponent(
+      `Your guest pass for ${pass.guestName}. Valid until ${new Date(pass.validTo).toLocaleString()}. Open: ${shareUrl}`
+    );
+    const whatsappPhone = pass.guestPhone ? pass.guestPhone.replace(/^\+/, "") : "";
+    const whatsappUrl = whatsappPhone
+      ? `https://wa.me/${whatsappPhone}?text=${whatsappText}`
+      : `https://wa.me/?text=${whatsappText}`;
+    return { ...pass, shareUrl, whatsappUrl };
   }
 }
 EOF
 
-# ── Controller ──
-cat > apps/api/src/visits/visits.controller.ts <<'EOF'
-import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
+# ── 6. Controller ──
+cat > apps/api/src/passes/passes.controller.ts <<'EOF'
+import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
-import { VisitsService } from "./visits.service";
-import { WalkinDto } from "./dto/walkin.dto";
-import { CheckinDto } from "./dto/checkin.dto";
+import { PassesService } from "./passes.service";
+import { CreatePassDto } from "./dto/create-pass.dto";
+import { VerifyPassDto } from "./dto/verify-pass.dto";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { requireEstate, type AuthUser } from "../auth/types";
 
-@Controller("visits")
-export class VisitsController {
-  constructor(private visits: VisitsService) {}
+@Controller("passes")
+export class PassesController {
+  constructor(private passes: PassesService) {}
 
-  @Roles("GUARD", "SUPERVISOR") @Post("walkin")
-  walkin(@CurrentUser() u: AuthUser, @Body() dto: WalkinDto, @Req() req: Request) {
-    return this.visits.walkin(requireEstate(u), u.userId, dto, req.ip ?? "");
+  @Roles("RESIDENT", "HOUSEHOLD_MEMBER", "ESTATE_ADMIN", "SUPERVISOR", "GUARD") @Post()
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreatePassDto, @Req() req: Request) {
+    return this.passes.create(requireEstate(user), user.userId, dto, req.ip ?? "");
   }
-  @Roles("RESIDENT", "HOUSEHOLD_MEMBER", "ESTATE_ADMIN") @Post(":id/approve")
-  approve(@CurrentUser() u: AuthUser, @Param("id") id: string, @Req() req: Request) {
-    return this.visits.approve(requireEstate(u), u.userId, id, req.ip ?? "");
+
+  @Roles("RESIDENT", "HOUSEHOLD_MEMBER", "ESTATE_ADMIN", "SUPERVISOR", "GUARD") @Get()
+  list(@CurrentUser() user: AuthUser, @Query("status") status?: string) {
+    return this.passes.list(requireEstate(user), user.userId, user.role, status);
   }
-  @Roles("RESIDENT", "HOUSEHOLD_MEMBER", "ESTATE_ADMIN") @Post(":id/deny")
-  deny(@CurrentUser() u: AuthUser, @Param("id") id: string, @Req() req: Request) {
-    return this.visits.deny(requireEstate(u), u.userId, id, req.ip ?? "");
+
+  @Roles("GUARD", "SUPERVISOR", "ESTATE_ADMIN") @Post("verify")
+  verify(@CurrentUser() user: AuthUser, @Body() dto: VerifyPassDto) {
+    return this.passes.verify(requireEstate(user), dto);
   }
-  @Roles("GUARD", "SUPERVISOR") @Post(":id/enter")
-  enter(@CurrentUser() u: AuthUser, @Param("id") id: string, @Req() req: Request) {
-    return this.visits.enter(requireEstate(u), u.userId, id, req.ip ?? "");
+
+  @Roles("RESIDENT", "HOUSEHOLD_MEMBER", "ESTATE_ADMIN", "SUPERVISOR", "GUARD") @Get(":id")
+  get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.passes.get(requireEstate(user), user.userId, user.role, id);
   }
-  @Roles("GUARD", "SUPERVISOR") @Post("checkin")
-  checkin(@CurrentUser() u: AuthUser, @Body() dto: CheckinDto, @Req() req: Request) {
-    return this.visits.checkinPass(requireEstate(u), u.userId, dto, req.ip ?? "");
+
+  @Roles("RESIDENT", "HOUSEHOLD_MEMBER", "ESTATE_ADMIN", "SUPERVISOR") @Post(":id/revoke")
+  revoke(@CurrentUser() user: AuthUser, @Param("id") id: string, @Req() req: Request) {
+    return this.passes.revoke(requireEstate(user), user.userId, user.role, id, req.ip ?? "");
   }
-  @Roles("GUARD", "SUPERVISOR") @Post(":id/checkout")
-  checkout(@CurrentUser() u: AuthUser, @Param("id") id: string, @Req() req: Request) {
-    return this.visits.checkout(requireEstate(u), u.userId, id, req.ip ?? "");
-  }
-  @Roles("GUARD", "SUPERVISOR", "ESTATE_ADMIN") @Get("inside-now")
-  insideNow(@CurrentUser() u: AuthUser) { return this.visits.insideNow(requireEstate(u)); }
 }
 EOF
 
-cat > apps/api/src/visits/visits.module.ts <<'EOF'
-import { Module } from "@nestjs/common";
-import { JwtModule } from "@nestjs/jwt";
-import { VisitsController } from "./visits.controller";
-import { VisitsService } from "./visits.service";
-import { VisitsGateway } from "./visits.gateway";
-import { ApprovalSweeper } from "./approval-sweeper.service";
-import { PassesModule } from "../passes/passes.module";
-import { PrismaService } from "../common/prisma/prisma.service";
-@Module({
-  imports: [JwtModule.register({}), PassesModule],
-  controllers: [VisitsController],
-  providers: [VisitsService, VisitsGateway, ApprovalSweeper, PrismaService],
-  exports: [VisitsGateway, ApprovalSweeper]
-})
-export class VisitsModule {}
+# ── 7. Public key endpoint ──
+cat > apps/api/src/passes/public-key.controller.ts <<'EOF'
+import { Controller, Get } from "@nestjs/common";
+import { readFileSync } from "fs";
+import { Public } from "../auth/decorators/public.decorator";
+@Controller("public")
+export class PublicKeyController {
+  @Public() @Get("qr-key")
+  getQrPublicKey() {
+    const path = process.env.QR_PUBLIC_KEY_PATH!;
+    const pem = readFileSync(path, "utf8");
+    return { publicKey: pem };
+  }
+}
 EOF
 
-# ── Register ──
+# ── 8. Module ──
+cat > apps/api/src/passes/passes.module.ts <<'EOF'
+import { Module } from "@nestjs/common";
+import { PassesController } from "./passes.controller";
+import { PublicKeyController } from "./public-key.controller";
+import { PassesService } from "./passes.service";
+import { QrService } from "./qr.service";
+import { PrismaService } from "../common/prisma/prisma.service";
+@Module({
+  controllers: [PassesController, PublicKeyController],
+  providers: [PassesService, QrService, PrismaService],
+  exports: [QrService, PassesService]
+})
+export class PassesModule {}
+EOF
+
+# ── 9. Register ──
 node - <<'JS'
 const fs = require("fs");
 const p = "apps/api/src/app.module.ts";
 let src = fs.readFileSync(p, "utf8");
-if (!src.includes("VisitsModule")) {
-  src = src.replace(
-    'import { PassesModule } from "./passes/passes.module";',
-    'import { PassesModule } from "./passes/passes.module";\nimport { VisitsModule } from "./visits/visits.module";\nimport { NotificationsModule } from "./notifications/notifications.module";'
-  );
-  src = src.replace("AuthModule, PassesModule]", "AuthModule, NotificationsModule, PassesModule, VisitsModule]");
+if (!src.includes("PassesModule")) {
+  if (src.includes('import { MeModule }')) {
+    src = src.replace(
+      'import { MeModule } from "./me/me.module";',
+      'import { MeModule } from "./me/me.module";\nimport { PassesModule } from "./passes/passes.module";'
+    );
+    src = src.replace("HouseholdsModule, MeModule]", "HouseholdsModule, MeModule, PassesModule]");
+  } else {
+    src = src.replace(
+      'import { AuthModule } from "./auth/auth.module";',
+      'import { AuthModule } from "./auth/auth.module";\nimport { PassesModule } from "./passes/passes.module";'
+    );
+    src = src.replace(
+      'imports: [PassportModule.register({ defaultStrategy: "jwt" }), AuthModule]',
+      'imports: [PassportModule.register({ defaultStrategy: "jwt" }), AuthModule, PassesModule]'
+    );
+  }
   fs.writeFileSync(p, src);
 }
 JS
 
-# ── Env ──
-if ! grep -q "SWEEPER_INTERVAL_MS" .env.example; then
+# ── 10. Env ──
+if ! grep -q "PUBLIC_APP_URL" .env.example; then
   echo "" >> .env.example
-  echo "SWEEPER_INTERVAL_MS=0" >> .env.example
+  echo "PUBLIC_APP_URL=https://app.oikusnexus.dev" >> .env.example
 fi
 
-# ── Tests: M5 covering the new flow ──
-cat > apps/api/test/m05.spec.ts <<'EOF'
+# ── 11. Tests ──
+cat > apps/api/test/m04.spec.ts <<'EOF'
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Test } from "@nestjs/testing";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
-import type { AddressInfo } from "net";
-import { io as ioClient, type Socket } from "socket.io-client";
+import { createPublicKey, verify as edVerify } from "crypto";
+import { readFileSync } from "fs";
 import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/common/prisma/prisma.service";
 
 let app: INestApplication, prisma: PrismaService, jwt: JwtService;
-let port: number, baseUrl: string;
-let estateId: string, unitId: string;
-let adminId: string, guardId: string, residentId: string;
-let adminToken: string, guardToken: string, residentToken: string;
+let estateId: string, otherEstateId: string;
+let adminId: string, residentId: string, otherResidentId: string;
+let unitId: string, otherUnitId: string;
+let adminToken: string, residentToken: string, otherResidentToken: string;
 
-const sign = (sub: string, eId: string, role: string) =>
-  jwt.sign({ sub, estateId: eId, role, jti: `t-${sub}-${Date.now()}-${Math.random()}` },
-           { secret: process.env.JWT_ACCESS_SECRET!, expiresIn: "15m" });
+function canonicalize(o: any): any {
+  if (Array.isArray(o)) return o.map(canonicalize);
+  if (o && typeof o === "object")
+    return Object.keys(o).sort().reduce((a, k) => { a[k] = canonicalize(o[k]); return a; }, {} as any);
+  return o;
+}
 
 beforeAll(async () => {
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -567,208 +418,133 @@ beforeAll(async () => {
   app.setGlobalPrefix("api/v1");
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   await app.init();
-  await app.listen(0);
-  port = (app.getHttpServer().address() as AddressInfo).port;
-  baseUrl = `http://localhost:${port}/api/v1`;
   prisma = app.get(PrismaService);
   jwt = app.get(JwtService, { strict: false });
 
   const now = Date.now();
   const c = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    const e = await tx.estate.create({ data: { name: "M5", slug: `m5-${now}`,
-      settings: { approvalTimeoutSeconds: 120, walkinPolicy: "guard_discretion" } } });
-    const u = await tx.unit.create({ data: { estateId: e.id, block: "A", label: "1", displayName: "A1" } });
-    const adm = await tx.user.create({ data: { estateId: e.id, phoneE164: "+2349333000001", name: "Admin", role: "ESTATE_ADMIN", status: "ACTIVE" } });
-    const g = await tx.user.create({ data: { estateId: e.id, phoneE164: "+2349333000002", name: "Guard", role: "GUARD", status: "ACTIVE" } });
-    const r = await tx.user.create({ data: { estateId: e.id, phoneE164: "+2349333000003", name: "Res", role: "RESIDENT", status: "ACTIVE" } });
-    await tx.householdMember.create({ data: { estateId: e.id, userId: r.id, unitId: u.id,
+    const a = await tx.estate.create({ data: { name: "M4", slug: `m4-${now}` } });
+    const b = await tx.estate.create({ data: { name: "M4O", slug: `m4o-${now}` } });
+    const uA = await tx.unit.create({ data: { estateId: a.id, block: "A", label: "1", displayName: "A1" } });
+    const uB = await tx.unit.create({ data: { estateId: b.id, block: "B", label: "1", displayName: "B1" } });
+    const adm = await tx.user.create({ data: { estateId: a.id, phoneE164: "+2349222000001", name: "Admin", role: "ESTATE_ADMIN", status: "ACTIVE" } });
+    const r = await tx.user.create({ data: { estateId: a.id, phoneE164: "+2349222000002", name: "Res", role: "RESIDENT", status: "ACTIVE" } });
+    const o = await tx.user.create({ data: { estateId: b.id, phoneE164: "+2349222000003", name: "O", role: "RESIDENT", status: "ACTIVE" } });
+    await tx.householdMember.create({ data: { estateId: a.id, userId: r.id, unitId: uA.id,
       permissions: { createPass: true, approveWalkin: true, manageMembers: true, raiseAlarm: true } } });
-    return { e: e.id, u: u.id, adm: adm.id, g: g.id, r: r.id };
+    await tx.householdMember.create({ data: { estateId: b.id, userId: o.id, unitId: uB.id } });
+    return { a: a.id, b: b.id, uA: uA.id, uB: uB.id, adm: adm.id, r: r.id, o: o.id };
   });
-  estateId = c.e; unitId = c.u;
-  adminId = c.adm; guardId = c.g; residentId = c.r;
+  estateId = c.a; otherEstateId = c.b; unitId = c.uA; otherUnitId = c.uB;
+  adminId = c.adm; residentId = c.r; otherResidentId = c.o;
+
+  const secret = process.env.JWT_ACCESS_SECRET!;
+  const sign = (sub: string, eId: string, role: string) =>
+    jwt.sign({ sub, estateId: eId, role, jti: `t-${sub}-${Date.now()}` }, { secret, expiresIn: "15m" });
   adminToken = sign(adminId, estateId, "ESTATE_ADMIN");
-  guardToken = sign(guardId, estateId, "GUARD");
   residentToken = sign(residentId, estateId, "RESIDENT");
+  otherResidentToken = sign(otherResidentId, otherEstateId, "RESIDENT");
 });
 
 afterAll(async () => {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
+    await tx.estate.deleteMany({ where: { id: { in: [estateId, otherEstateId] } } });
   });
   await app.close();
 });
 
-function connectSocket(token: string): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const s = ioClient(`http://localhost:${port}`, { auth: { token }, transports: ["websocket"], reconnection: false });
-    s.once("connect", () => resolve(s));
-    s.once("connect_error", reject);
-  });
-}
-function waitEvent(s: Socket, ev: string, t = 2000) {
-  return new Promise<any>((res, rej) => {
-    const h = setTimeout(() => rej(new Error(`timeout: ${ev}`)), t);
-    s.once(ev, (d) => { clearTimeout(h); res(d); });
-  });
-}
-
-describe("M5 / Verify", () => {
-  let passId: string, passCode: string, passQr: string;
-  beforeAll(async () => {
-    const r = await request(app.getHttpServer()).post("/api/v1/passes")
+describe("M4 / Create pass", () => {
+  it("creates in under 30s (A2)", async () => {
+    const t0 = Date.now();
+    const res = await request(app.getHttpServer()).post("/api/v1/passes")
       .set("Authorization", `Bearer ${residentToken}`)
-      .send({ unitId, guestName: "Ada",
-              validFrom: new Date(Date.now() - 60000).toISOString(),
-              validTo: new Date(Date.now() + 3600000).toISOString() }).expect(201);
-    passId = r.body.id; passCode = r.body.code; passQr = r.body.qrPayload;
+      .send({
+        unitId, guestName: "Ada Okafor", guestPhone: "+2349222009999",
+        purpose: "Family visit", guestsCount: 2,
+        validFrom: new Date(Date.now() + 3600000).toISOString(),
+        validTo: new Date(Date.now() + 5 * 3600000).toISOString()
+      }).expect(201);
+    expect(Date.now() - t0).toBeLessThan(30000);
+    expect(res.body.code).toMatch(/^\d{6}$/);
+    expect(res.body.whatsappUrl).toContain("wa.me");
   });
-  it("valid QR", async () => {
-    const r = await request(app.getHttpServer()).post("/api/v1/passes/verify")
-      .set("Authorization", `Bearer ${guardToken}`).send({ qrPayload: passQr }).expect(201);
-    expect(r.body.valid).toBe(true);
+  it("QR verifies with public key", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`).expect(200);
+    const pass = list.body[0];
+    const pubPem = readFileSync(process.env.QR_PUBLIC_KEY_PATH!, "utf8");
+    const publicKey = createPublicKey(pubPem);
+    const { payload, sig } = JSON.parse(pass.qrPayload);
+    const data = Buffer.from(JSON.stringify(canonicalize(payload)));
+    expect(edVerify(null, data, publicKey, Buffer.from(sig, "base64"))).toBe(true);
   });
-  it("valid code", async () => {
-    const r = await request(app.getHttpServer()).post("/api/v1/passes/verify")
-      .set("Authorization", `Bearer ${guardToken}`).send({ code: passCode }).expect(201);
-    expect(r.body.valid).toBe(true);
+  it("rejects invalid window", async () => {
+    await request(app.getHttpServer()).post("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`)
+      .send({ unitId, guestName: "X",
+              validFrom: new Date(Date.now() + 3600000).toISOString(),
+              validTo: new Date().toISOString() }).expect(400);
+  });
+  it("rejects foreign unit", async () => {
+    await request(app.getHttpServer()).post("/api/v1/passes")
+      .set("Authorization", `Bearer ${residentToken}`)
+      .send({ unitId: otherUnitId, guestName: "X",
+              validFrom: new Date(Date.now() + 3600000).toISOString(),
+              validTo: new Date(Date.now() + 7200000).toISOString() }).expect(404);
   });
 });
 
-describe("M5 / Walk-in → approve → enter (fixes #2 + #4)", () => {
-  it("approve does NOT stamp enteredAt; /enter stamps it", async () => {
-    const s = await connectSocket(residentToken);
-    try {
-      const pend = waitEvent(s, "visit:pending", 2000);
-      const appr = waitEvent(s, "visit:approved", 2000);
-      const w = await request(app.getHttpServer()).post("/api/v1/visits/walkin")
-        .set("Authorization", `Bearer ${guardToken}`)
-        .send({ unitId, visitorName: "Kwame", purpose: "Courier",
-                photoUrl: "https://x.y/z.jpg" }).expect(201);
-      expect((await pend).visitId).toBe(w.body.id);
-      expect(w.body.enteredAt).toBeNull();
-
-      await request(app.getHttpServer()).post(`/api/v1/visits/${w.body.id}/approve`)
-        .set("Authorization", `Bearer ${residentToken}`).expect(201);
-      await appr;
-
-      // After approval, still not entered
-      const afterApprove = await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-        return tx.visitLog.findUnique({ where: { id: w.body.id } });
-      });
-      expect(afterApprove?.approvalStatus).toBe("APPROVED");
-      expect(afterApprove?.enteredAt).toBeNull();
-
-      // inside-now must NOT include them
-      const insideBefore = await request(app.getHttpServer()).get("/api/v1/visits/inside-now")
-        .set("Authorization", `Bearer ${guardToken}`).expect(200);
-      expect(insideBefore.body.some((v: any) => v.id === w.body.id)).toBe(false);
-
-      // Guard confirms entry
-      const entered = await request(app.getHttpServer()).post(`/api/v1/visits/${w.body.id}/enter`)
-        .set("Authorization", `Bearer ${guardToken}`).expect(201);
-      expect(entered.body.visit.enteredAt).toBeTruthy();
-
-      // Now they're inside
-      const insideAfter = await request(app.getHttpServer()).get("/api/v1/visits/inside-now")
-        .set("Authorization", `Bearer ${guardToken}`).expect(200);
-      expect(insideAfter.body.some((v: any) => v.id === w.body.id)).toBe(true);
-    } finally { s.disconnect(); }
+describe("M4 / Cross-tenant", () => {
+  it("other estate resident sees no passes", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${otherResidentToken}`).expect(200);
+    expect(list.body).toHaveLength(0);
   });
-
-  it("cannot enter a PENDING visit", async () => {
-    const w = await request(app.getHttpServer()).post("/api/v1/visits/walkin")
-      .set("Authorization", `Bearer ${guardToken}`)
-      .send({ unitId, visitorName: "Pending" }).expect(201);
-    await request(app.getHttpServer()).post(`/api/v1/visits/${w.body.id}/enter`)
-      .set("Authorization", `Bearer ${guardToken}`).expect(400);
+  it("admin sees all", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes")
+      .set("Authorization", `Bearer ${adminToken}`).expect(200);
+    expect(list.body.length).toBeGreaterThan(0);
   });
+});
 
-  it("enter is idempotent", async () => {
-    const w = await request(app.getHttpServer()).post("/api/v1/visits/walkin")
-      .set("Authorization", `Bearer ${guardToken}`)
-      .send({ unitId, visitorName: "Idem" }).expect(201);
-    await request(app.getHttpServer()).post(`/api/v1/visits/${w.body.id}/approve`)
+describe("M4 / Revocation + audit-in-tx", () => {
+  it("owner revokes; idempotent; audit persisted", async () => {
+    const list = await request(app.getHttpServer()).get("/api/v1/passes?status=ACTIVE")
+      .set("Authorization", `Bearer ${residentToken}`).expect(200);
+    const id = list.body[0].id;
+    const r1 = await request(app.getHttpServer()).post(`/api/v1/passes/${id}/revoke`)
       .set("Authorization", `Bearer ${residentToken}`).expect(201);
-    await request(app.getHttpServer()).post(`/api/v1/visits/${w.body.id}/enter`)
-      .set("Authorization", `Bearer ${guardToken}`).expect(201);
-    const r2 = await request(app.getHttpServer()).post(`/api/v1/visits/${w.body.id}/enter`)
-      .set("Authorization", `Bearer ${guardToken}`).expect(201);
-    expect(r2.body.alreadyEntered).toBe(true);
-  });
-});
+    expect(r1.body.status).toBe("REVOKED");
+    const r2 = await request(app.getHttpServer()).post(`/api/v1/passes/${id}/revoke`)
+      .set("Authorization", `Bearer ${residentToken}`).expect(201);
+    expect(r2.body.status).toBe("REVOKED");
 
-describe("M5 / One-time pass single-use (fixes #3)", () => {
-  it("second check-in returns the original visit, not a second one", async () => {
-    const p = await request(app.getHttpServer()).post("/api/v1/passes")
-      .set("Authorization", `Bearer ${residentToken}`)
-      .send({ unitId, guestName: "SingleUse",
-              validFrom: new Date(Date.now() - 60000).toISOString(),
-              validTo: new Date(Date.now() + 3600000).toISOString() }).expect(201);
-
-    const first = await request(app.getHttpServer()).post("/api/v1/visits/checkin")
-      .set("Authorization", `Bearer ${guardToken}`).send({ passId: p.body.id }).expect(201);
-    const firstId = first.body.id;
-
-    const second = await request(app.getHttpServer()).post("/api/v1/visits/checkin")
-      .set("Authorization", `Bearer ${guardToken}`).send({ passId: p.body.id }).expect(201);
-    // Idempotent retry — same visit id, flagged alreadyCheckedIn
-    expect(second.body.alreadyCheckedIn).toBe(true);
-    expect(second.body.visit.id).toBe(firstId);
-
-    // Prove only ONE VisitLog row exists for this pass
-    const count = await prisma.$transaction(async (tx) => {
+    const logs = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      return tx.visitLog.count({ where: { passId: p.body.id } });
-    });
-    expect(count).toBe(1);
-  });
-});
-
-describe("M5 / Checkout + audit-in-tx (fixes #2)", () => {
-  it("checkout persists + audit row exists", async () => {
-    const p = await request(app.getHttpServer()).post("/api/v1/passes")
-      .set("Authorization", `Bearer ${residentToken}`)
-      .send({ unitId, guestName: "Checkout",
-              validFrom: new Date(Date.now() - 60000).toISOString(),
-              validTo: new Date(Date.now() + 3600000).toISOString() }).expect(201);
-    const ci = await request(app.getHttpServer()).post("/api/v1/visits/checkin")
-      .set("Authorization", `Bearer ${guardToken}`).send({ passId: p.body.id }).expect(201);
-
-    const out = await request(app.getHttpServer()).post(`/api/v1/visits/${ci.body.id}/checkout`)
-      .set("Authorization", `Bearer ${guardToken}`).expect(201);
-    expect(out.body.visit.checkOutAt).toBeTruthy();
-
-    const audit = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      return tx.auditLog.findFirst({
-        where: { estateId, entityType: "VisitLog", entityId: ci.body.id,
-                 action: "VISIT_CHECKED_OUT" }
+      return tx.auditLog.findMany({
+        where: { estateId, action: { in: ["PASS_CREATED", "PASS_REVOKED"] } }
       });
     });
-    expect(audit).toBeTruthy();
+    expect(logs.some((l) => l.action === "PASS_CREATED")).toBe(true);
+    expect(logs.some((l) => l.action === "PASS_REVOKED")).toBe(true);
   });
 
-  it("visit and audit counts reconcile (proves atomicity)", async () => {
-    // Every checkin that reached APPROVED should have a corresponding PASS_CHECKED_IN audit.
-    // Every checkout should have a VISIT_CHECKED_OUT audit.
-    const stats = await prisma.$transaction(async (tx) => {
+  it("audit row count matches pass count (proves transaction worked)", async () => {
+    const { passes, auditCreated } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
       return {
-        checkins: await tx.visitLog.count({ where: { estateId, passId: { not: null } } }),
-        auditCheckins: await tx.auditLog.count({ where: { estateId, action: "PASS_CHECKED_IN" } }),
-        checkouts: await tx.visitLog.count({ where: { estateId, checkOutAt: { not: null } } }),
-        auditCheckouts: await tx.auditLog.count({ where: { estateId, action: "VISIT_CHECKED_OUT" } })
+        passes: await tx.guestPass.count({ where: { estateId } }),
+        auditCreated: await tx.auditLog.count({
+          where: { estateId, action: "PASS_CREATED" }
+        })
       };
     });
-    expect(stats.auditCheckins).toBe(stats.checkins);
-    expect(stats.auditCheckouts).toBe(stats.checkouts);
+    expect(auditCreated).toBe(passes);
   });
 });
 EOF
 
 echo ""
-echo "✅ m05.sh applied."
+echo "✅ m04.sh applied. Passes module created."
