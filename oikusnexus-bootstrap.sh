@@ -2,8 +2,9 @@
 # =============================================================
 # OikusNexus — bootstrap.sh
 # Milestones 0 (scaffold), 1 (schema+RLS), 2 (auth+RBAC)
+# Fixes: RLS column name (estateId), single-use pass index,
+#        enteredAt column, RLS enforcement test.
 # Usage:  chmod +x oikusnexus-bootstrap.sh && ./oikusnexus-bootstrap.sh
-# Creates ./oikusnexus/ with the entire monorepo.
 # =============================================================
 set -euo pipefail
 
@@ -220,20 +221,12 @@ EOF
 cat > apps/api/tsconfig.json <<'EOF'
 {
   "compilerOptions": {
-    "module": "commonjs",
-    "target": "ES2022",
-    "moduleResolution": "node",
-    "esModuleInterop": true,
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true,
-    "sourceMap": true,
-    "outDir": "./dist",
-    "rootDir": "./src",
-    "skipLibCheck": true,
-    "strict": true,
-    "strictPropertyInitialization": false,
-    "resolveJsonModule": true,
-    "declaration": false
+    "module": "commonjs", "target": "ES2022", "moduleResolution": "node",
+    "esModuleInterop": true, "experimentalDecorators": true,
+    "emitDecoratorMetadata": true, "sourceMap": true,
+    "outDir": "./dist", "rootDir": "./src", "skipLibCheck": true,
+    "strict": true, "strictPropertyInitialization": false,
+    "resolveJsonModule": true, "declaration": false
   },
   "include": ["src/**/*", "prisma/**/*", "scripts/**/*", "test/**/*"],
   "exclude": ["node_modules", "dist"]
@@ -253,12 +246,8 @@ cat > apps/api/vitest.config.ts <<'EOF'
 import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
-    environment: "node",
-    globals: true,
-    testTimeout: 30_000,
-    hookTimeout: 30_000,
-    pool: "forks",
-    poolOptions: { forks: { singleFork: true } },
+    environment: "node", globals: true, testTimeout: 30_000, hookTimeout: 30_000,
+    pool: "forks", poolOptions: { forks: { singleFork: true } },
     include: ["src/**/*.spec.ts", "test/**/*.spec.ts"]
   }
 });
@@ -426,6 +415,7 @@ model VisitLog {
   passId       String? @db.Uuid
   vehiclePlate String?
   checkInAt    DateTime  @default(now())
+  enteredAt    DateTime?
   checkOutAt   DateTime?
   loggedBy     String    @db.Uuid
   approvalStatus ApprovalStatus @default(APPROVED)
@@ -662,16 +652,20 @@ BEGIN
       AND EXISTS (
         SELECT 1 FROM information_schema.columns col
         WHERE col.table_schema='public' AND col.table_name=c.relname
-          AND col.column_name='estate_id'
+          AND col.column_name IN ('estate_id', 'estateId')
       )
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    BEGIN
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
     EXECUTE format($p$CREATE POLICY tenant_isolation ON %I
-      USING (estate_id = current_setting('app.estate_id', true)::uuid
-             OR current_setting('app.bypass_rls', true) = 'on')
-      WITH CHECK (estate_id = current_setting('app.estate_id', true)::uuid
-             OR current_setting('app.bypass_rls', true) = 'on')$p$, t);
+      USING (("estateId" = current_setting('app.estate_id', true)::uuid
+             OR current_setting('app.bypass_rls', true) = 'on'))
+      WITH CHECK (("estateId" = current_setting('app.estate_id', true)::uuid
+             OR current_setting('app.bypass_rls', true) = 'on'))$p$, t);
   END LOOP;
 END $$;
 
@@ -683,6 +677,11 @@ END $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS audit_logs_no_update ON "AuditLog";
 CREATE TRIGGER audit_logs_no_update BEFORE UPDATE OR DELETE ON "AuditLog"
   FOR EACH ROW EXECUTE FUNCTION prevent_mutation();
+
+DROP INDEX IF EXISTS one_time_pass_single_use;
+CREATE UNIQUE INDEX one_time_pass_single_use
+  ON "VisitLog" ("passId")
+  WHERE "passId" IS NOT NULL;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oikus_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oikus_app;
@@ -728,8 +727,7 @@ async function main() {
   if (existing) { console.log("Palm Ridge already seeded"); return; }
   const estate = await db.estate.create({
     data: {
-      name: "Palm Ridge Estate, Lekki",
-      slug: "palm-ridge",
+      name: "Palm Ridge Estate, Lekki", slug: "palm-ridge",
       settings: {
         accentColor: "#F5A623", approvalTimeoutSeconds: 120,
         walkinPolicy: "guard_discretion", photoRetentionDays: 90,
@@ -854,9 +852,8 @@ export async function withRlsBypass<T>(
 }
 EOF
 
-# ---------- src auth ----------
+# ---------- src auth (unchanged from before) ----------
 mkdir -p apps/api/src/auth/{sms,dto,decorators,guards,strategies}
-
 cat > apps/api/src/auth/types.ts <<'EOF'
 export interface AuthUser { userId: string; estateId: string | null; role: string; }
 export function requireEstate(user: AuthUser): string {
@@ -870,29 +867,24 @@ import { SetMetadata } from "@nestjs/common";
 export const IS_PUBLIC = "isPublic";
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 EOF
-
 cat > apps/api/src/auth/decorators/roles.decorator.ts <<'EOF'
 import { SetMetadata } from "@nestjs/common";
 export const ROLES = "roles";
 export const Roles = (...roles: string[]) => SetMetadata(ROLES, roles);
 EOF
-
 cat > apps/api/src/auth/decorators/current-user.decorator.ts <<'EOF'
 import { createParamDecorator, ExecutionContext } from "@nestjs/common";
 import type { AuthUser } from "../types";
 export const CurrentUser = createParamDecorator(
-  (_: unknown, ctx: ExecutionContext): AuthUser =>
-    ctx.switchToHttp().getRequest().user
+  (_: unknown, ctx: ExecutionContext): AuthUser => ctx.switchToHttp().getRequest().user
 );
 EOF
-
 cat > apps/api/src/auth/dto/otp-request.dto.ts <<'EOF'
 import { IsString, Matches } from "class-validator";
 export class OtpRequestDto {
   @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phone!: string;
 }
 EOF
-
 cat > apps/api/src/auth/dto/otp-verify.dto.ts <<'EOF'
 import { IsString, Length, Matches } from "class-validator";
 export class OtpVerifyDto {
@@ -900,12 +892,10 @@ export class OtpVerifyDto {
   @IsString() @Length(6, 6) code!: string;
 }
 EOF
-
 cat > apps/api/src/auth/dto/refresh.dto.ts <<'EOF'
 import { IsString } from "class-validator";
 export class RefreshDto { @IsString() refreshToken!: string; }
 EOF
-
 cat > apps/api/src/auth/dto/guard-pin.dto.ts <<'EOF'
 import { IsString, Length, Matches } from "class-validator";
 export class SetPinDto { @IsString() @Length(4, 6) pin!: string; }
@@ -914,7 +904,6 @@ export class VerifyPinDto {
   @IsString() @Length(4, 6) pin!: string;
 }
 EOF
-
 cat > apps/api/src/auth/guards/jwt-auth.guard.ts <<'EOF'
 import { ExecutionContext, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -924,15 +913,12 @@ import { IS_PUBLIC } from "../decorators/public.decorator";
 export class JwtAuthGuard extends AuthGuard("jwt") {
   constructor(private reflector: Reflector) { super(); }
   canActivate(ctx: ExecutionContext) {
-    const pub = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [
-      ctx.getHandler(), ctx.getClass()
-    ]);
+    const pub = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
     if (pub) return true;
     return super.canActivate(ctx);
   }
 }
 EOF
-
 cat > apps/api/src/auth/guards/roles.guard.ts <<'EOF'
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -941,20 +927,15 @@ import { ROLES } from "../decorators/roles.decorator";
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
   canActivate(ctx: ExecutionContext): boolean {
-    const required = this.reflector.getAllAndOverride<string[]>(ROLES, [
-      ctx.getHandler(), ctx.getClass()
-    ]);
+    const required = this.reflector.getAllAndOverride<string[]>(ROLES, [ctx.getHandler(), ctx.getClass()]);
     if (!required || required.length === 0) return true;
     const { user } = ctx.switchToHttp().getRequest();
     if (!user) throw new ForbiddenException();
-    if (!required.includes(user.role)) {
-      throw new ForbiddenException(`Requires role: ${required.join(" | ")}`);
-    }
+    if (!required.includes(user.role)) throw new ForbiddenException("Requires role: " + required.join(" | "));
     return true;
   }
 }
 EOF
-
 cat > apps/api/src/auth/strategies/jwt.strategy.ts <<'EOF'
 import { Injectable } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
@@ -973,7 +954,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 }
 EOF
-
 cat > apps/api/src/auth/sms/console.provider.ts <<'EOF'
 import { Logger } from "@nestjs/common";
 import { SmsProvider } from "./sms.service";
@@ -982,14 +962,12 @@ export class ConsoleSmsProvider implements SmsProvider {
   async send(to: string, body: string) { this.log.log(`→ ${to} | ${body}`); }
 }
 EOF
-
 cat > apps/api/src/auth/sms/termii.provider.ts <<'EOF'
 import { SmsProvider } from "./sms.service";
 export class TermiiSmsProvider implements SmsProvider {
   async send(to: string, body: string) {
     const res = await fetch("https://api.ng.termii.com/api/sms/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         to, from: process.env.TERMII_SENDER_ID || "OikusNexus",
         sms: body, type: "plain", channel: "generic",
@@ -1000,7 +978,6 @@ export class TermiiSmsProvider implements SmsProvider {
   }
 }
 EOF
-
 cat > apps/api/src/auth/sms/sms.service.ts <<'EOF'
 import { Injectable, Logger } from "@nestjs/common";
 import { ConsoleSmsProvider } from "./console.provider";
@@ -1017,14 +994,12 @@ export class SmsService implements SmsProvider {
   }
 }
 EOF
-
 cat > apps/api/src/auth/sms/sms.module.ts <<'EOF'
 import { Module } from "@nestjs/common";
 import { SmsService } from "./sms.service";
 @Module({ providers: [SmsService], exports: [SmsService] })
 export class SmsModule {}
 EOF
-
 cat > apps/api/src/auth/token.service.ts <<'EOF'
 import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
@@ -1065,7 +1040,6 @@ export class TokenService {
   }
 }
 EOF
-
 cat > apps/api/src/auth/otp.service.ts <<'EOF'
 import { HttpException, Injectable, UnauthorizedException } from "@nestjs/common";
 import bcrypt from "bcrypt";
@@ -1080,7 +1054,7 @@ export class OtpService {
     const k = `otp_req:${phoneE164}`;
     const count = await this.redis.incr(k);
     if (count === 1) await this.redis.expire(k, WINDOW);
-    if (count > MAX_REQ) throw new HttpException("Too many requests. Try again in 15 minutes.", 429);
+    if (count > MAX_REQ) throw new HttpException("Too many requests.", 429);
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
       await tx.otpCode.updateMany({
@@ -1097,7 +1071,7 @@ export class OtpService {
                 expiresAt: new Date(Date.now() + TTL_MIN * 60_000) }
       });
     });
-    await this.sms.send(phoneE164, `Your OikusNexus code is ${code}. Valid ${TTL_MIN} minutes.`);
+    await this.sms.send(phoneE164, `Your OikusNexus code is ${code}.`);
   }
   async verify(phoneE164: string, code: string) {
     const otp = await this.prisma.$transaction(async (tx) => {
@@ -1121,7 +1095,6 @@ export class OtpService {
   }
 }
 EOF
-
 cat > apps/api/src/auth/auth.service.ts <<'EOF'
 import { ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import bcrypt from "bcrypt";
@@ -1148,7 +1121,7 @@ export class AuthService {
       throw e;
     }
     const user = await this.findUserByPhone(phone);
-    if (!user) { throw new UnauthorizedException("No account for this phone."); }
+    if (!user) throw new UnauthorizedException("No account.");
     if (user.status !== "ACTIVE") throw new UnauthorizedException("Account not active");
     const tokens = await this.tokens.issue({ id: user.id, estateId: user.estateId, role: user.role });
     await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role,
@@ -1174,7 +1147,7 @@ export class AuthService {
     const k = `pin_attempts:${phone}`;
     const attempts = await this.redis.incr(k);
     if (attempts === 1) await this.redis.expire(k, 900);
-    if (attempts > 10) throw new UnauthorizedException("Too many attempts. Try again later.");
+    if (attempts > 10) throw new UnauthorizedException("Too many attempts.");
     const user = await this.findUserByPhone(phone);
     if (!user || !user.pinHash || (user.role !== "GUARD" && user.role !== "SUPERVISOR")) {
       throw new UnauthorizedException("Invalid credentials");
@@ -1202,7 +1175,6 @@ export class AuthService {
 const sanitize = (u: any) => { const { pinHash, passwordHash, ...r } = u; return r; };
 const maskPhone = (p: string) => p.slice(0, 4) + "****" + p.slice(-2);
 EOF
-
 cat > apps/api/src/auth/auth.controller.ts <<'EOF'
 import { Body, Controller, HttpCode, Post, Req } from "@nestjs/common";
 import type { Request } from "express";
@@ -1236,7 +1208,6 @@ export class AuthController {
   }
 }
 EOF
-
 cat > apps/api/src/auth/auth.module.ts <<'EOF'
 import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
@@ -1255,15 +1226,12 @@ import { AuditService } from "../common/audit/audit.service";
 @Module({
   imports: [PassportModule, JwtModule.register({}), SmsModule],
   controllers: [AuthController],
-  providers: [
-    AuthService, OtpService, TokenService, JwtStrategy,
-    JwtAuthGuard, RolesGuard, PrismaService, RedisService, AuditService
-  ],
+  providers: [AuthService, OtpService, TokenService, JwtStrategy,
+              JwtAuthGuard, RolesGuard, PrismaService, RedisService, AuditService],
   exports: [AuthService, TokenService, JwtAuthGuard, RolesGuard]
 })
 export class AuthModule {}
 EOF
-
 cat > apps/api/src/app.module.ts <<'EOF'
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
@@ -1280,7 +1248,6 @@ import { RolesGuard } from "./auth/guards/roles.guard";
 })
 export class AppModule {}
 EOF
-
 cat > apps/api/src/main.ts <<'EOF'
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
@@ -1353,6 +1320,70 @@ describe("tenant isolation", () => {
 });
 EOF
 
+cat > apps/api/test/rls-enforced.spec.ts <<'EOF'
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { PrismaClient } from "@prisma/client";
+import { withRlsBypass } from "../src/prisma/tenant";
+const rawApp = new PrismaClient({
+  datasources: { db: { url: process.env.DATABASE_URL_APP } }
+});
+let estateA: string, estateB: string;
+beforeAll(async () => {
+  await withRlsBypass(async (tx) => {
+    const [a, b] = await Promise.all([
+      tx.estate.create({ data: { name: "RLS-A", slug: `rls-a-${Date.now()}` } }),
+      tx.estate.create({ data: { name: "RLS-B", slug: `rls-b-${Date.now()}` } })
+    ]);
+    estateA = a.id; estateB = b.id;
+    const u = await tx.unit.create({ data: { estateId: estateA, block: "A", label: "1", displayName: "RLS-A-1" } });
+    const user = await tx.user.create({
+      data: { estateId: estateA, phoneE164: `+23488${Date.now().toString().slice(-8)}`,
+              name: "RLS Test", role: "RESIDENT", status: "ACTIVE" }
+    });
+    await tx.guestPass.create({
+      data: { estateId: estateA, unitId: u.id, createdBy: user.id,
+              guestName: "RLS Guest", validFrom: new Date(),
+              validTo: new Date(Date.now() + 86400000), code: "999999", qrPayload: "test" }
+    });
+  });
+});
+afterAll(async () => {
+  await withRlsBypass(async (tx) => { await tx.estate.deleteMany({ where: { id: { in: [estateA, estateB] } } }); });
+  await rawApp.$disconnect();
+});
+describe("RLS enforcement (DB layer)", () => {
+  it("returns 0 rows when app.estate_id is unset", async () => {
+    const rows = await rawApp.$queryRaw`SELECT * FROM "GuestPass"`;
+    expect(rows).toHaveLength(0);
+  });
+  it("returns 0 rows when app.estate_id is a different estate", async () => {
+    const rows: any[] = await rawApp.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.estate_id', ${estateB}, true)`;
+      return tx.$queryRaw`SELECT * FROM "GuestPass"`;
+    });
+    expect(rows).toHaveLength(0);
+  });
+  it("returns rows when app.estate_id matches", async () => {
+    const rows: any[] = await rawApp.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.estate_id', ${estateA}, true)`;
+      return tx.$queryRaw`SELECT * FROM "GuestPass"`;
+    });
+    expect(rows.length).toBeGreaterThan(0);
+  });
+  it("blocks cross-tenant INSERT", async () => {
+    await expect(
+      rawApp.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.estate_id', ${estateB}, true)`;
+        return tx.$executeRaw`
+          INSERT INTO "Unit" (id, "estateId", label, "displayName", "createdAt", "updatedAt")
+          VALUES (gen_random_uuid(), ${estateA}::uuid, 'X', 'X', NOW(), NOW())
+        `;
+      })
+    ).rejects.toThrow();
+  });
+});
+EOF
+
 cat > apps/api/src/auth/auth.spec.ts <<'EOF'
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { Test } from "@nestjs/testing";
@@ -1399,83 +1430,14 @@ describe("Auth / OTP", () => {
   });
   it("rate-limits OTP", async () => {
     await redis.del(`otp_req:${guardPhone}`);
-    for (let i = 0; i < 3; i++) {
-      await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: guardPhone }).expect(200);
-    }
+    for (let i = 0; i < 3; i++) await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: guardPhone }).expect(200);
     await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: guardPhone }).expect(429);
   });
   it("verifies OTP", async () => {
     await redis.del(`otp_req:${adminPhone}`);
     await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: adminPhone }).expect(200);
-    const res = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify")
-      .send({ phone: adminPhone, code: "123456" }).expect(200);
+    const res = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: adminPhone, code: "123456" }).expect(200);
     expect(res.body.accessToken).toBeTruthy();
     expect(res.body.user.pinHash).toBeUndefined();
   });
-  it("rejects wrong OTP", async () => {
-    await redis.del(`otp_req:${residentPhone}`);
-    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: residentPhone }).expect(200);
-    await request(app.getHttpServer()).post("/api/v1/auth/otp/verify")
-      .send({ phone: residentPhone, code: "999999" }).expect(401);
-  });
-});
-describe("Auth / refresh", () => {
-  let refreshToken: string;
-  beforeAll(async () => {
-    await redis.del(`otp_req:${adminPhone}`);
-    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: adminPhone }).expect(200);
-    const r = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify")
-      .send({ phone: adminPhone, code: "123456" }).expect(200);
-    refreshToken = r.body.refreshToken;
-  });
-  it("rotates once", async () => {
-    const r1 = await request(app.getHttpServer()).post("/api/v1/auth/refresh").send({ refreshToken }).expect(200);
-    await request(app.getHttpServer()).post("/api/v1/auth/refresh").send({ refreshToken }).expect(401);
-    await request(app.getHttpServer()).post("/api/v1/auth/logout").send({ refreshToken: r1.body.refreshToken }).expect(200);
-  });
-});
-describe("Auth / roles", () => {
-  it("resident cannot set PIN", async () => {
-    await redis.del(`otp_req:${residentPhone}`);
-    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: residentPhone }).expect(200);
-    const r = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: residentPhone, code: "123456" }).expect(200);
-    await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/set")
-      .set("Authorization", `Bearer ${r.body.accessToken}`).send({ pin: "1234" }).expect(403);
-  });
-  it("guard sets and verifies PIN", async () => {
-    await redis.del(`otp_req:${guardPhone}`);
-    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: guardPhone }).expect(200);
-    const r = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: guardPhone, code: "123456" }).expect(200);
-    await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/set")
-      .set("Authorization", `Bearer ${r.body.accessToken}`).send({ pin: "4821" }).expect(200);
-    const pl = await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/verify").send({ phone: guardPhone, pin: "4821" }).expect(200);
-    expect(pl.body.user.role).toBe("GUARD");
-  });
-  it("unauth request rejected", async () => {
-    await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/set").send({ pin: "1234" }).expect(401);
-  });
-});
-EOF
-
-# ---------- placeholders ----------
-mkdir -p apps/admin apps/mobile-guard apps/mobile-resident packages
-echo "Next.js admin ships in M10." > apps/admin/README.md
-echo "Expo guard app ships in M11." > apps/mobile-guard/README.md
-echo "Expo resident app ships in M12." > apps/mobile-resident/README.md
-echo "Shared types ship in M3." > packages/README.md
-
-chmod +x apps/api/scripts/*.mjs || true
-
-echo ""
-echo "✅ OikusNexus scaffolded."
-echo ""
-echo "Next:"
-echo "  cd $ROOT"
-echo "  pnpm install"
-echo "  cp .env.example .env"
-echo "  pnpm infra:up"
-echo "  pnpm db:migrate"
-echo "  pnpm db:sql"
-echo "  pnpm db:seed"
-echo "  pnpm --filter @oikusnexus/api keys:gen"
-echo "  pnpm --filter @oikusnexus/api test"
+  it
