@@ -1440,4 +1440,67 @@ describe("Auth / OTP", () => {
     expect(res.body.accessToken).toBeTruthy();
     expect(res.body.user.pinHash).toBeUndefined();
   });
-  it
+  it("rejects wrong OTP", async () => {
+    await redis.del(`otp_req:${residentPhone}`);
+    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: residentPhone }).expect(200);
+    await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: residentPhone, code: "999999" }).expect(401);
+  });
+});
+describe("Auth / refresh", () => {
+  let refreshToken: string;
+  beforeAll(async () => {
+    await redis.del(`otp_req:${adminPhone}`);
+    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: adminPhone }).expect(200);
+    const r = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: adminPhone, code: "123456" }).expect(200);
+    refreshToken = r.body.refreshToken;
+  });
+  it("rotates once", async () => {
+    const r1 = await request(app.getHttpServer()).post("/api/v1/auth/refresh").send({ refreshToken }).expect(200);
+    await request(app.getHttpServer()).post("/api/v1/auth/refresh").send({ refreshToken }).expect(401);
+    await request(app.getHttpServer()).post("/api/v1/auth/logout").send({ refreshToken: r1.body.refreshToken }).expect(200);
+  });
+});
+describe("Auth / roles", () => {
+  it("resident cannot set PIN", async () => {
+    await redis.del(`otp_req:${residentPhone}`);
+    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: residentPhone }).expect(200);
+    const r = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: residentPhone, code: "123456" }).expect(200);
+    await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/set")
+      .set("Authorization", `Bearer ${r.body.accessToken}`).send({ pin: "1234" }).expect(403);
+  });
+  it("guard sets and verifies PIN", async () => {
+    await redis.del(`otp_req:${guardPhone}`);
+    await request(app.getHttpServer()).post("/api/v1/auth/otp/request").send({ phone: guardPhone }).expect(200);
+    const r = await request(app.getHttpServer()).post("/api/v1/auth/otp/verify").send({ phone: guardPhone, code: "123456" }).expect(200);
+    await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/set")
+      .set("Authorization", `Bearer ${r.body.accessToken}`).send({ pin: "4821" }).expect(200);
+    const pl = await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/verify").send({ phone: guardPhone, pin: "4821" }).expect(200);
+    expect(pl.body.user.role).toBe("GUARD");
+  });
+  it("unauth rejected", async () => {
+    await request(app.getHttpServer()).post("/api/v1/auth/guard/pin/set").send({ pin: "1234" }).expect(401);
+  });
+});
+EOF
+
+mkdir -p apps/admin apps/mobile-guard apps/mobile-resident packages
+echo "Admin ships in m10." > apps/admin/README.md
+echo "Guard app ships in m11." > apps/mobile-guard/README.md
+echo "Resident app ships in m12." > apps/mobile-resident/README.md
+echo "Shared ships in m03." > packages/README.md
+
+chmod +x apps/api/scripts/*.mjs || true
+
+echo ""
+echo "✅ OikusNexus scaffolded (with pilot-blocker fixes)."
+echo ""
+echo "Next:"
+echo "  cd $ROOT"
+echo "  pnpm install"
+echo "  cp .env.example .env"
+echo "  pnpm infra:up"
+echo "  pnpm db:migrate"
+echo "  pnpm db:sql"
+echo "  pnpm db:seed"
+echo "  pnpm --filter @oikusnexus/api keys:gen"
+echo "  pnpm --filter @oikusnexus/api test"
