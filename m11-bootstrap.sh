@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # =============================================================
-# OikusNexus — m11-bootstrap.sh
-# Expo guard app (working scaffold)
-# Run from oikusnexus/ root.
+# OikusNexus — m11-bootstrap.sh  (Milestone 11, corrected)
+# Expo guard app
+# FIX: uses `expo-sqlite/legacy` — SDK 51 no longer exports
+#      openDatabase from the top-level import.
 # =============================================================
 set -euo pipefail
-
 [ -d "apps/api" ] || { echo "Run from oikusnexus/ root"; exit 1; }
 
-echo "→ M11: guard mobile scaffold"
+echo "→ M11: guard app"
+rm -rf apps/mobile-guard
 mkdir -p apps/mobile-guard/src/screens
 
 cat > apps/mobile-guard/package.json <<'EOF'
@@ -47,10 +48,7 @@ cat > apps/mobile-guard/app.json <<'EOF'
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "splash": { "backgroundColor": "#0F2A44" },
-    "ios": {
-      "supportsTablet": false,
-      "infoPlist": { "NSCameraUsageDescription": "Guard scans guest passes with the camera." }
-    },
+    "ios": { "supportsTablet": false, "infoPlist": { "NSCameraUsageDescription": "Guard scans guest passes." } },
     "android": { "permissions": ["CAMERA"] }
   }
 }
@@ -87,13 +85,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 EOF
 
+# ── THE FIX: expo-sqlite/legacy ──
 cat > apps/mobile-guard/src/db.ts <<'EOF'
-import * as SQLite from "expo-sqlite";
+import * as SQLite from "expo-sqlite/legacy";
 
 const db = SQLite.openDatabase("guard.db");
 
 export function initDb() {
-  db.transaction((tx) => {
+  db.transaction((tx: any) => {
     tx.executeSql(`CREATE TABLE IF NOT EXISTS queue (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       method TEXT NOT NULL,
@@ -106,7 +105,7 @@ export function initDb() {
 }
 
 export function enqueue(method: string, path: string, body: unknown) {
-  db.transaction((tx) => {
+  db.transaction((tx: any) => {
     tx.executeSql(
       "INSERT INTO queue (method, path, body, created_at) VALUES (?, ?, ?, ?)",
       [method, path, JSON.stringify(body), Date.now()]
@@ -116,11 +115,11 @@ export function enqueue(method: string, path: string, body: unknown) {
 
 export function pendingCount(): Promise<number> {
   return new Promise((resolve) => {
-    db.transaction((tx) => {
+    db.transaction((tx: any) => {
       tx.executeSql(
         "SELECT COUNT(*) as c FROM queue WHERE synced = 0",
         [],
-        (_, { rows }) => resolve(rows.item(0).c as number)
+        (_: any, { rows }: any) => resolve(rows.item(0).c as number)
       );
     });
   });
@@ -140,10 +139,8 @@ export default function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) 
 
   async function requestOtp() {
     setLoading(true);
-    try {
-      await api("/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) });
-      setStage("code");
-    } catch (e) { Alert.alert("Error", (e as Error).message); }
+    try { await api("/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) }); setStage("code"); }
+    catch (e) { Alert.alert("Error", (e as Error).message); }
     setLoading(false);
   }
   async function verify() {
@@ -211,7 +208,7 @@ export default function HomeScreen({ onLogout }: { onLogout: () => void }) {
   return (
     <View style={s.c}>
       <View style={s.top}>
-        <Text style={s.status}>{pending === 0 ? "🟢 Online" : `🟡 Offline · ${pending} pending`}</Text>
+        <Text style={s.status}>{pending === 0 ? "🟢 Online" : `🟡 ${pending} pending`}</Text>
         <TouchableOpacity onPress={onLogout}><Text style={s.lo}>Sign out</Text></TouchableOpacity>
       </View>
       <View style={s.alarm}><Text style={s.alarmT}>No active alarms</Text></View>
@@ -252,31 +249,21 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
   const [result, setResult] = useState<any>(null);
 
   async function verify() {
-    try {
-      const res = await api<any>("/passes/verify", {
-        method: "POST", body: JSON.stringify({ code })
-      });
-      setResult(res);
-    } catch (e) { Alert.alert("Error", (e as Error).message); }
+    try { setResult(await api<any>("/passes/verify", { method: "POST", body: JSON.stringify({ code }) })); }
+    catch (e) { Alert.alert("Error", (e as Error).message); }
   }
 
   return (
     <View style={s.c}>
-      <TouchableOpacity onPress={onBack} style={s.back}>
-        <Text style={s.backT}>← Back</Text>
-      </TouchableOpacity>
+      <TouchableOpacity onPress={onBack} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
       <Text style={s.t}>Verify pass</Text>
       <TextInput placeholder="6-digit code" value={code} onChangeText={setCode}
                  keyboardType="number-pad" maxLength={6} style={s.i} placeholderTextColor="#999" />
-      <TouchableOpacity style={s.b} onPress={verify}>
-        <Text style={s.bt}>Verify</Text>
-      </TouchableOpacity>
+      <TouchableOpacity style={s.b} onPress={verify}><Text style={s.bt}>Verify</Text></TouchableOpacity>
       {result && (
         <View style={[s.res, { backgroundColor: result.valid ? "#16A34A" : "#DC2626" }]}>
           <Text style={s.resT}>{result.valid ? "VALID" : (result.reason ?? "").toUpperCase()}</Text>
-          {result.valid && (
-            <Text style={s.resSub}>{result.pass.guestName} → {result.unit?.displayName}</Text>
-          )}
+          {result.valid && <Text style={s.resSub}>{result.pass.guestName} → {result.unit?.displayName}</Text>}
         </View>
       )}
     </View>
@@ -285,8 +272,7 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
 
 const s = StyleSheet.create({
   c: { flex: 1, backgroundColor: "#0F2A44", padding: 16, paddingTop: 60 },
-  back: { marginBottom: 24 },
-  backT: { color: "#F5A623", fontSize: 16 },
+  back: { marginBottom: 24 }, backT: { color: "#F5A623", fontSize: 16 },
   t: { color: "#fff", fontSize: 24, fontWeight: "700", marginBottom: 24 },
   i: { backgroundColor: "#fff", padding: 18, fontSize: 22, borderRadius: 8, marginBottom: 16, textAlign: "center" },
   b: { backgroundColor: "#F5A623", padding: 20, borderRadius: 12 },
@@ -307,29 +293,18 @@ import HomeScreen from "./src/screens/HomeScreen";
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
-  useEffect(() => {
-    initDb();
-    getToken().then((t) => setAuthed(!!t));
-  }, []);
-
+  useEffect(() => { initDb(); getToken().then((t) => setAuthed(!!t)); }, []);
   if (authed === null) return null;
   return (
     <>
       <StatusBar style="light" />
-      {authed ? (
-        <HomeScreen onLogout={async () => { await setToken(null); setAuthed(false); }} />
-      ) : (
-        <LoginScreen onLoggedIn={() => setAuthed(true)} />
-      )}
+      {authed
+        ? <HomeScreen onLogout={async () => { await setToken(null); setAuthed(false); }} />
+        : <LoginScreen onLoggedIn={() => setAuthed(true)} />}
     </>
   );
 }
 EOF
 
 echo ""
-echo "✅ Guard app scaffold written."
-echo ""
-echo "Next:"
-echo "  pnpm install"
-echo "  cd apps/mobile-guard"
-echo "  EXPO_PUBLIC_API_URL=http://YOUR_LAN_IP:4000/api/v1 npx expo start"
+echo "✅ m11-bootstrap.sh applied. SQLite imports from /legacy."
