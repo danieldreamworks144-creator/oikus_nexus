@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================
 # OikusNexus — bootstrap.sh  (Milestones 0, 1, 2)
-# FIX: split tsconfig into build (src only) + test (src+test+prisma)
-# so `tsc --noEmit` on tests doesn't fail with "not under rootDir".
+# FIXES:
+#   - Prisma schema: complete back-relations on Estate, all
+#     parent models, plus ESCALATED in AlarmEventType from day 1
+#   - apps/api depends on @oikusnexus/shared via workspace:*
+#   - packages/shared is a real buildable package from day 1
+#   - tsconfig split (build/test) as before
 # =============================================================
 set -euo pipefail
 
@@ -158,7 +162,97 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO oikus_app;
 EOF
 
-# ---------- apps/api config ----------
+# ═════════════════════════════════════════════════════════════
+# packages/shared — real buildable package
+# ═════════════════════════════════════════════════════════════
+mkdir -p packages/shared/src
+cat > packages/shared/package.json <<'EOF'
+{
+  "name": "@oikusnexus/shared",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "build": "tsc" },
+  "devDependencies": { "typescript": "^5.6.2" }
+}
+EOF
+
+cat > packages/shared/tsconfig.json <<'EOF'
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "declaration": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*"]
+}
+EOF
+
+cat > packages/shared/src/constants.ts <<'EOF'
+export const ROLES = {
+  RESIDENT: "RESIDENT", HOUSEHOLD_MEMBER: "HOUSEHOLD_MEMBER",
+  GUARD: "GUARD", SUPERVISOR: "SUPERVISOR",
+  ESTATE_ADMIN: "ESTATE_ADMIN", SUPER_ADMIN: "SUPER_ADMIN"
+} as const;
+export type Role = typeof ROLES[keyof typeof ROLES];
+
+export const USER_STATUS = { INVITED: "INVITED", ACTIVE: "ACTIVE", SUSPENDED: "SUSPENDED" } as const;
+
+export const DEFAULT_HOUSEHOLD_PERMISSIONS = {
+  createPass: true, approveWalkin: false, manageMembers: false, raiseAlarm: true
+} as const;
+export const OWNER_PERMISSIONS = {
+  createPass: true, approveWalkin: true, manageMembers: true, raiseAlarm: true
+} as const;
+EOF
+
+cat > packages/shared/src/alarm.ts <<'EOF'
+export type AlarmType = "SECURITY" | "FIRE" | "MEDICAL" | "OTHER";
+export type AlarmStatus = "OPEN" | "ACKNOWLEDGED" | "ON_THE_WAY" | "ARRIVED" | "RESOLVED";
+export type AlarmEventType =
+  | "RECEIVED" | "ACKNOWLEDGED" | "ON_THE_WAY" | "ARRIVED" | "RESOLVED" | "ESCALATED" | "NOTE";
+EOF
+
+cat > packages/shared/src/visit.ts <<'EOF'
+export interface VisitEvent {
+  visitId: string; unitId: string; visitorName: string;
+  photoUrl?: string | null;
+  approvalStatus: "PENDING" | "APPROVED" | "DENIED" | "NO_RESPONSE";
+  checkInAt: string; enteredAt: string | null; checkOutAt: string | null;
+}
+EOF
+
+cat > packages/shared/src/incident.ts <<'EOF'
+export type IncidentCategory =
+  | "SUSPICIOUS_PERSON" | "SUSPICIOUS_VEHICLE" | "THEFT" | "VANDALISM"
+  | "NOISE" | "FIRE_HAZARD" | "OTHER";
+export type IncidentStatus = "NEW" | "UNDER_REVIEW" | "RESOLVED";
+EOF
+
+cat > packages/shared/src/pass.ts <<'EOF'
+export interface PassPayload {
+  v: 1; pid: string; eid: string; uid: string;
+  from: string; to: string; code: string; n: string;
+}
+EOF
+
+cat > packages/shared/src/index.ts <<'EOF'
+export * from "./constants";
+export * from "./alarm";
+export * from "./visit";
+export * from "./incident";
+export * from "./pass";
+EOF
+
+# ═════════════════════════════════════════════════════════════
+# apps/api config — declares @oikusnexus/shared as workspace dep
+# ═════════════════════════════════════════════════════════════
 mkdir -p apps/api/{src,prisma/sql,scripts,test}
 
 cat > apps/api/package.json <<'EOF'
@@ -186,6 +280,7 @@ cat > apps/api/package.json <<'EOF'
     "@nestjs/jwt": "^10.2.0",
     "@nestjs/passport": "^10.0.3",
     "@nestjs/platform-express": "^10.4.4",
+    "@oikusnexus/shared": "workspace:*",
     "@prisma/client": "^5.20.0",
     "bcrypt": "^5.1.1",
     "class-transformer": "^0.5.1",
@@ -214,7 +309,6 @@ cat > apps/api/package.json <<'EOF'
 }
 EOF
 
-# ── tsconfig for BUILD (only src/) ──
 cat > apps/api/tsconfig.json <<'EOF'
 {
   "compilerOptions": {
@@ -231,27 +325,26 @@ cat > apps/api/tsconfig.json <<'EOF'
     "strict": true,
     "strictPropertyInitialization": false,
     "resolveJsonModule": true,
-    "declaration": false
+    "declaration": false,
+    "baseUrl": ".",
+    "paths": {
+      "@oikusnexus/shared": ["../../packages/shared/src/index.ts"]
+    }
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "test", "prisma", "scripts"]
 }
 EOF
 
-# ── tsconfig for TEST (src + test + prisma) ──
 cat > apps/api/tsconfig.test.json <<'EOF'
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "rootDir": ".",
-    "noEmit": true
-  },
+  "compilerOptions": { "rootDir": ".", "noEmit": true },
   "include": ["src/**/*", "test/**/*", "prisma/**/*"],
   "exclude": ["node_modules", "dist"]
 }
 EOF
 
-# ── tsconfig.build.json used by `nest build` ──
 cat > apps/api/tsconfig.build.json <<'EOF'
 {
   "extends": "./tsconfig.json",
@@ -279,7 +372,9 @@ export default defineConfig({
 });
 EOF
 
-# ---------- apps/api prisma ----------
+# ═════════════════════════════════════════════════════════════
+# prisma/schema.prisma — every relation paired, ESCALATED present
+# ═════════════════════════════════════════════════════════════
 cat > apps/api/prisma/schema.prisma <<'EOF'
 generator client { provider = "prisma-client-js" }
 datasource db { provider = "postgresql"; url = env("DATABASE_URL") }
@@ -313,14 +408,30 @@ model Estate {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   deletedAt     DateTime?
-  users        User[]
-  units        Unit[]
-  guestPasses  GuestPass[]
-  visitLogs    VisitLog[]
-  alarms       Alarm[]
-  incidents    Incident[]
-  notices      Notice[]
-  auditLogs    AuditLog[]
+
+  users             User[]
+  units             Unit[]
+  householdMembers  HouseholdMember[]
+  devices           Device[]
+  emergencyContacts EmergencyContact[]
+  guestPasses       GuestPass[]
+  visitLogs         VisitLog[]
+  regularVisitors   RegularVisitor[]
+  vehicles          Vehicle[]
+  blacklist         Blacklist[]
+  alarms            Alarm[]
+  alarmEvents       AlarmEvent[]
+  incidents         Incident[]
+  notices           Notice[]
+  noticeReads       NoticeRead[]
+  shifts            Shift[]
+  patrolCheckpoints PatrolCheckpoint[]
+  patrolScans       PatrolScan[]
+  handoverNotes     HandoverNote[]
+  charges           Charge[]
+  payments          Payment[]
+  auditLogs         AuditLog[]
+  syncConflicts     SyncConflict[]
 }
 
 model User {
@@ -338,10 +449,12 @@ model User {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   deletedAt   DateTime?
+
   estate    Estate @relation(fields: [estateId], references: [id])
   household HouseholdMember[]
   devices   Device[]
   contacts  EmergencyContact[]
+
   @@unique([estateId, phoneE164])
   @@index([estateId, role])
 }
@@ -355,10 +468,12 @@ model Unit {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   deletedAt   DateTime?
+
   estate   Estate @relation(fields: [estateId], references: [id])
   members  HouseholdMember[]
   passes   GuestPass[]
   visits   VisitLog[]
+
   @@unique([estateId, block, label])
   @@index([estateId])
 }
@@ -372,9 +487,11 @@ model HouseholdMember {
   permissions Json   @default("{\"createPass\":true,\"approveWalkin\":false,\"manageMembers\":false,\"raiseAlarm\":true}")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
   estate Estate @relation(fields: [estateId], references: [id])
   user   User   @relation(fields: [userId],   references: [id])
   unit   Unit   @relation(fields: [unitId],   references: [id])
+
   @@unique([userId, unitId])
   @@index([estateId, unitId])
 }
@@ -387,7 +504,10 @@ model Device {
   platform  String
   appVersion String?
   lastSeenAt DateTime @default(now())
-  user User @relation(fields: [userId], references: [id])
+
+  estate Estate @relation(fields: [estateId], references: [id])
+  user   User   @relation(fields: [userId],   references: [id])
+
   @@unique([userId, pushToken])
   @@index([estateId, userId])
 }
@@ -399,7 +519,10 @@ model EmergencyContact {
   name     String
   phoneE164 String
   relationship String?
-  user User @relation(fields: [userId], references: [id])
+
+  estate Estate @relation(fields: [estateId], references: [id])
+  user   User   @relation(fields: [userId],   references: [id])
+
   @@index([estateId, userId])
 }
 
@@ -422,9 +545,11 @@ model GuestPass {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
+
   estate Estate @relation(fields: [estateId], references: [id])
   unit   Unit   @relation(fields: [unitId],   references: [id])
   visits VisitLog[]
+
   @@index([estateId, status, validTo])
   @@index([estateId, code])
 }
@@ -448,9 +573,11 @@ model VisitLog {
   approvalRespondedAt DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+
   estate Estate @relation(fields: [estateId], references: [id])
   unit   Unit   @relation(fields: [unitId],   references: [id])
   pass   GuestPass? @relation(fields: [passId], references: [id])
+
   @@index([estateId, checkInAt])
   @@index([estateId, checkOutAt])
   @@index([estateId, unitId])
@@ -466,6 +593,9 @@ model RegularVisitor {
   schedule Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, unitId])
 }
 
@@ -477,6 +607,9 @@ model Vehicle {
   owner    String?
   type     String?
   createdAt DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, plate])
 }
 
@@ -488,6 +621,9 @@ model Blacklist {
   reason   String?
   addedBy  String   @db.Uuid
   createdAt DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, kind, value])
 }
 
@@ -504,8 +640,10 @@ model Alarm {
   escalatedAt DateTime?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+
   estate Estate @relation(fields: [estateId], references: [id])
   events AlarmEvent[]
+
   @@index([estateId, status, createdAt])
 }
 
@@ -517,7 +655,10 @@ model AlarmEvent {
   type      AlarmEventType
   note      String?
   createdAt DateTime @default(now())
-  alarm Alarm @relation(fields: [alarmId], references: [id])
+
+  estate Estate @relation(fields: [estateId], references: [id])
+  alarm  Alarm  @relation(fields: [alarmId], references: [id])
+
   @@index([estateId, alarmId, createdAt])
 }
 
@@ -533,7 +674,9 @@ model Incident {
   adminNotes  String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
   estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, status, createdAt])
 }
 
@@ -546,8 +689,10 @@ model Notice {
   audience  Json     @default("{\"scope\":\"all\"}")
   sentBy    String   @db.Uuid
   sentAt    DateTime @default(now())
+
   estate Estate @relation(fields: [estateId], references: [id])
   reads  NoticeRead[]
+
   @@index([estateId, sentAt])
 }
 
@@ -557,7 +702,10 @@ model NoticeRead {
   noticeId String @db.Uuid
   userId   String @db.Uuid
   readAt   DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
   notice Notice @relation(fields: [noticeId], references: [id])
+
   @@unique([noticeId, userId])
   @@index([estateId, userId])
 }
@@ -570,6 +718,9 @@ model Shift {
   clockInAt  DateTime @default(now())
   clockOutAt DateTime?
   status    ShiftStatus @default(OPEN)
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, guardId, status])
 }
 
@@ -579,6 +730,9 @@ model PatrolCheckpoint {
   name     String
   code     String
   location Json?
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId])
 }
 
@@ -588,6 +742,9 @@ model PatrolScan {
   checkpointId String @db.Uuid
   guardId      String @db.Uuid
   scannedAt    DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, guardId, scannedAt])
 }
 
@@ -598,6 +755,8 @@ model HandoverNote {
   note     String
   authorId String @db.Uuid
   createdAt DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
 }
 
 model Charge {
@@ -610,6 +769,9 @@ model Charge {
   dueDate   DateTime
   status    ChargeStatus @default(UNPAID)
   createdAt DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, unitId, status])
 }
 
@@ -623,6 +785,9 @@ model Payment {
   amountKobo BigInt
   status     PaymentStatus @default(PENDING)
   createdAt  DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, chargeId])
 }
 
@@ -634,6 +799,7 @@ model OtpCode {
   attempts  Int    @default(0)
   expiresAt DateTime
   consumedAt DateTime?
+
   @@index([phoneE164, purpose])
 }
 
@@ -649,7 +815,9 @@ model AuditLog {
   after       Json?
   ip          String?
   createdAt   DateTime @default(now())
+
   estate Estate? @relation(fields: [estateId], references: [id])
+
   @@index([estateId, createdAt])
   @@index([entityType, entityId])
 }
@@ -663,10 +831,16 @@ model SyncConflict {
   serverValue Json
   resolution String
   createdAt DateTime @default(now())
+
+  estate Estate @relation(fields: [estateId], references: [id])
+
   @@index([estateId, createdAt])
 }
 EOF
 
+# ═════════════════════════════════════════════════════════════
+# SQL, scripts, seed (unchanged)
+# ═════════════════════════════════════════════════════════════
 cat > apps/api/prisma/sql/rls.sql <<'EOF'
 DO $$
 DECLARE t text;
@@ -714,7 +888,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO oikus_app
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO oikus_app;
 EOF
 
-# ---------- scripts ----------
 cat > apps/api/scripts/apply-sql.mjs <<'EOF'
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -755,23 +928,19 @@ async function main() {
   const estate = await db.estate.create({
     data: {
       name: "Palm Ridge Estate, Lekki", slug: "palm-ridge",
-      settings: {
-        accentColor: "#F5A623", approvalTimeoutSeconds: 120,
-        walkinPolicy: "guard_discretion", photoRetentionDays: 90,
-        emergencyNumbers: [
-          { label: "Police", phone: "+234-112" },
-          { label: "Fire", phone: "+234-112" },
-          { label: "Ambulance", phone: "+234-112" }
-        ],
-        features: { patrol: true, payments: false, cctv: false }
-      }
+      settings: { accentColor: "#F5A623", approvalTimeoutSeconds: 120,
+                  walkinPolicy: "guard_discretion", photoRetentionDays: 90,
+                  emergencyNumbers: [
+                    { label: "Police", phone: "+234-112" },
+                    { label: "Fire", phone: "+234-112" },
+                    { label: "Ambulance", phone: "+234-112" }
+                  ],
+                  features: { patrol: true, payments: false, cctv: false } }
     }
   });
   await db.user.create({ data: { estateId: estate.id, phoneE164: "+2348000000001", email: "admin@oikusnexus.dev", name: "Ade Balogun", role: "ESTATE_ADMIN", status: "ACTIVE" } });
   await db.user.create({ data: { estateId: estate.id, phoneE164: "+2348000000002", email: "supervisor@oikusnexus.dev", name: "Emeka Obi", role: "SUPERVISOR", status: "ACTIVE" } });
-  for (let i = 1; i <= 3; i++) {
-    await db.user.create({ data: { estateId: estate.id, phoneE164: `+234800000001${i}`, email: `guard${i}@oikusnexus.dev`, name: `Guard ${i}`, role: "GUARD", status: "ACTIVE" } });
-  }
+  for (let i = 1; i <= 3; i++) await db.user.create({ data: { estateId: estate.id, phoneE164: `+234800000001${i}`, email: `guard${i}@oikusnexus.dev`, name: `Guard ${i}`, role: "GUARD", status: "ACTIVE" } });
   for (const [block, n] of [["A", 6], ["B", 6]] as const) {
     for (let i = 1; i <= n; i++) {
       const unit = await db.unit.create({ data: { estateId: estate.id, block, label: String(i), displayName: `Block ${block}, Flat ${i}` } });
@@ -784,7 +953,9 @@ async function main() {
 main().finally(() => db.$disconnect());
 EOF
 
-# ---------- src: common, prisma, auth ----------
+# ═════════════════════════════════════════════════════════════
+# src: common, prisma, auth (unchanged from last version)
+# ═════════════════════════════════════════════════════════════
 mkdir -p apps/api/src/common/{redis,prisma,audit} apps/api/src/prisma
 cat > apps/api/src/common/redis/redis.service.ts <<'EOF'
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
@@ -845,13 +1016,10 @@ export async function withRlsBypass<T>(fn: (tx: Prisma.TransactionClient) => Pro
 }
 EOF
 
-# ---------- src: auth ----------
 mkdir -p apps/api/src/auth/{sms,dto,decorators,guards,strategies}
 cat > apps/api/src/auth/types.ts <<'EOF'
 import { ForbiddenException } from "@nestjs/common";
-export interface AuthUser {
-  userId: string; estateId: string | null; role: string; impersonatedBy?: string | null;
-}
+export interface AuthUser { userId: string; estateId: string | null; role: string; impersonatedBy?: string | null; }
 export function requireEstate(user: AuthUser): string {
   if (!user.estateId) throw new ForbiddenException("Estate context required");
   return user.estateId;
@@ -943,12 +1111,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
   async validate(payload: any) {
-    return {
-      userId: payload.sub,
-      estateId: payload.estateId ?? null,
-      role: payload.role,
-      impersonatedBy: payload.imp ?? null
-    };
+    return { userId: payload.sub, estateId: payload.estateId ?? null, role: payload.role, impersonatedBy: payload.imp ?? null };
   }
 }
 EOF
@@ -966,11 +1129,8 @@ export class TermiiSmsProvider implements SmsProvider {
   async send(to: string, body: string) {
     const res = await fetch("https://api.ng.termii.com/api/sms/send", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        to, from: process.env.TERMII_SENDER_ID || "OikusNexus",
-        sms: body, type: "plain", channel: "generic",
-        api_key: process.env.TERMII_API_KEY
-      })
+      body: JSON.stringify({ to, from: process.env.TERMII_SENDER_ID || "OikusNexus",
+        sms: body, type: "plain", channel: "generic", api_key: process.env.TERMII_API_KEY })
     });
     if (!res.ok) throw new Error(`Termii ${res.status}: ${await res.text()}`);
   }
@@ -1051,23 +1211,20 @@ export class OtpService {
     if (count > MAX_REQ) throw new HttpException("Too many requests.", 429);
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      await tx.otpCode.updateMany({ where: { phoneE164, purpose: "login", consumedAt: null },
-        data: { consumedAt: new Date() } });
+      await tx.otpCode.updateMany({ where: { phoneE164, purpose: "login", consumedAt: null }, data: { consumedAt: new Date() } });
     });
     const code = process.env.OTP_FIXED_CODE ?? String(Math.floor(100_000 + Math.random() * 900_000));
     const codeHash = await bcrypt.hash(code, 10);
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      await tx.otpCode.create({ data: { phoneE164, codeHash, purpose: "login",
-        expiresAt: new Date(Date.now() + TTL_MIN * 60_000) } });
+      await tx.otpCode.create({ data: { phoneE164, codeHash, purpose: "login", expiresAt: new Date(Date.now() + TTL_MIN * 60_000) } });
     });
     await this.sms.send(phoneE164, `Your OikusNexus code is ${code}.`);
   }
   async verify(phoneE164: string, code: string) {
     const otp = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      return tx.otpCode.findFirst({ where: { phoneE164, purpose: "login", consumedAt: null,
-        expiresAt: { gt: new Date() } }, orderBy: { id: "desc" } });
+      return tx.otpCode.findFirst({ where: { phoneE164, purpose: "login", consumedAt: null, expiresAt: { gt: new Date() } }, orderBy: { id: "desc" } });
     });
     if (!otp) throw new UnauthorizedException("Invalid or expired code");
     const aKey = `otp_attempts:${otp.id}`;
@@ -1093,10 +1250,7 @@ import { OtpService } from "./otp.service";
 import { TokenService } from "./token.service";
 @Injectable()
 export class AuthService {
-  constructor(
-    private prisma: PrismaService, private redis: RedisService,
-    private otp: OtpService, private tokens: TokenService, private audit: AuditService
-  ) {}
+  constructor(private prisma: PrismaService, private redis: RedisService, private otp: OtpService, private tokens: TokenService, private audit: AuditService) {}
   async requestOtp(phone: string, ip: string) {
     await this.otp.request(phone);
     await this.audit.log({ action: "OTP_REQUESTED", entityType: "Auth", after: { phone: maskPhone(phone) }, ip });
@@ -1104,17 +1258,12 @@ export class AuthService {
   }
   async verifyOtp(phone: string, code: string, ip: string) {
     try { await this.otp.verify(phone, code); }
-    catch (e) {
-      await this.audit.log({ action: "LOGIN_FAILED", entityType: "Auth",
-                             after: { phone: maskPhone(phone), reason: "bad_otp" }, ip });
-      throw e;
-    }
+    catch (e) { await this.audit.log({ action: "LOGIN_FAILED", entityType: "Auth", after: { phone: maskPhone(phone), reason: "bad_otp" }, ip }); throw e; }
     const user = await this.findUserByPhone(phone);
     if (!user) throw new UnauthorizedException("No account.");
     if (user.status !== "ACTIVE") throw new UnauthorizedException("Account not active");
     const tokens = await this.tokens.issue({ id: user.id, estateId: user.estateId, role: user.role });
-    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role,
-                           action: "LOGIN_SUCCESS", entityType: "User", entityId: user.id, ip });
+    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role, action: "LOGIN_SUCCESS", entityType: "User", entityId: user.id, ip });
     return { ...tokens, user: sanitize(user) };
   }
   async refresh(refreshToken: string, _ip: string) { return this.tokens.rotate(refreshToken); }
@@ -1128,8 +1277,7 @@ export class AuthService {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
       await tx.user.update({ where: { id: userId }, data: { pinHash } });
     });
-    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role,
-                           action: "GUARD_PIN_SET", entityType: "User", entityId: user.id, ip });
+    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role, action: "GUARD_PIN_SET", entityType: "User", entityId: user.id, ip });
     return { ok: true };
   }
   async verifyGuardPin(phone: string, pin: string, ip: string) {
@@ -1138,15 +1286,11 @@ export class AuthService {
     if (attempts === 1) await this.redis.expire(k, 900);
     if (attempts > 10) throw new UnauthorizedException("Too many attempts.");
     const user = await this.findUserByPhone(phone);
-    if (!user || !user.pinHash || (user.role !== "GUARD" && user.role !== "SUPERVISOR")) {
-      throw new UnauthorizedException("Invalid credentials");
-    }
+    if (!user || !user.pinHash || (user.role !== "GUARD" && user.role !== "SUPERVISOR")) throw new UnauthorizedException("Invalid credentials");
     const ok = await bcrypt.compare(pin, user.pinHash);
     if (!ok) throw new UnauthorizedException("Invalid credentials");
     const tokens = await this.tokens.issue({ id: user.id, estateId: user.estateId, role: user.role });
-    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role,
-                           action: "LOGIN_SUCCESS", entityType: "User", entityId: user.id,
-                           after: { method: "pin" }, ip });
+    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role, action: "LOGIN_SUCCESS", entityType: "User", entityId: user.id, after: { method: "pin" }, ip });
     return { ...tokens, user: sanitize(user) };
   }
   private async findUserByPhone(phone: string) {
@@ -1216,14 +1360,13 @@ import { AuditService } from "../common/audit/audit.service";
 @Module({
   imports: [PassportModule, JwtModule.register({}), SmsModule],
   controllers: [AuthController],
-  providers: [AuthService, OtpService, TokenService, JwtStrategy,
-              JwtAuthGuard, RolesGuard, PrismaService, RedisService, AuditService],
+  providers: [AuthService, OtpService, TokenService, JwtStrategy, JwtAuthGuard, RolesGuard, PrismaService, RedisService, AuditService],
   exports: [AuthService, TokenService, JwtAuthGuard, RolesGuard]
 })
 export class AuthModule {}
 EOF
 
-# ---------- Minimal AppModule (M3 through M09 will grow it) ----------
+# Minimal AppModule (m09 replaces it with full version)
 cat > apps/api/src/app.module.ts <<'EOF'
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
@@ -1259,7 +1402,7 @@ async function bootstrap() {
 bootstrap();
 EOF
 
-# ---------- Minimal tests ----------
+# ---------- tests ----------
 cat > apps/api/test/tenant-isolation.spec.ts <<'EOF'
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withTenant, withRlsBypass } from "../src/prisma/tenant";
@@ -1273,12 +1416,9 @@ beforeAll(async () => {
     estateA = a.id; estateB = b.id;
     for (const [eid, tag] of [[estateA, "A"], [estateB, "B"]] as const) {
       const u = await tx.unit.create({ data: { estateId: eid, label: "1", displayName: `${tag}-1` } });
-      const user = await tx.user.create({ data: { estateId: eid, phoneE164: `+23480000000${tag === "A" ? "01" : "02"}`,
-        name: `Res ${tag}`, role: "RESIDENT", status: "ACTIVE" } });
+      const user = await tx.user.create({ data: { estateId: eid, phoneE164: `+23480000000${tag === "A" ? "01" : "02"}`, name: `Res ${tag}`, role: "RESIDENT", status: "ACTIVE" } });
       await tx.householdMember.create({ data: { estateId: eid, userId: user.id, unitId: u.id } });
-      await tx.guestPass.create({ data: { estateId: eid, unitId: u.id, createdBy: user.id, guestName: `G ${tag}`,
-        validFrom: new Date(), validTo: new Date(Date.now() + 86400000),
-        code: tag === "A" ? "111111" : "222222", qrPayload: "s" } });
+      await tx.guestPass.create({ data: { estateId: eid, unitId: u.id, createdBy: user.id, guestName: `G ${tag}`, validFrom: new Date(), validTo: new Date(Date.now() + 86400000), code: tag === "A" ? "111111" : "222222", qrPayload: "s" } });
     }
   });
 });
@@ -1295,13 +1435,10 @@ describe("tenant isolation", () => {
     expect(rows).toHaveLength(0);
   });
   it("RLS blocks cross-tenant insert", async () => {
-    await expect(withTenant(estateA, (tx) => tx.unit.create({ data: { estateId: estateB, label: "X", displayName: "X" } })))
-      .rejects.toThrow();
+    await expect(withTenant(estateA, (tx) => tx.unit.create({ data: { estateId: estateB, label: "X", displayName: "X" } }))).rejects.toThrow();
   });
   it("audit is append-only", async () => {
-    await withRlsBypass(async (tx) => {
-      await tx.auditLog.create({ data: { estateId: estateA, action: "TEST", entityType: "t" } });
-    });
+    await withRlsBypass(async (tx) => { await tx.auditLog.create({ data: { estateId: estateA, action: "TEST", entityType: "t" } }); });
     await expect(withRlsBypass((tx) => tx.auditLog.updateMany({ data: { action: "X" } }))).rejects.toThrow(/append-only/);
     await expect(withRlsBypass((tx) => tx.auditLog.deleteMany({}))).rejects.toThrow(/append-only/);
   });
@@ -1322,11 +1459,8 @@ beforeAll(async () => {
     ]);
     estateA = a.id; estateB = b.id;
     const u = await tx.unit.create({ data: { estateId: estateA, block: "A", label: "1", displayName: "A1" } });
-    const user = await tx.user.create({ data: { estateId: estateA, phoneE164: `+23488${Date.now().toString().slice(-8)}`,
-      name: "R", role: "RESIDENT", status: "ACTIVE" } });
-    await tx.guestPass.create({ data: { estateId: estateA, unitId: u.id, createdBy: user.id,
-      guestName: "G", validFrom: new Date(), validTo: new Date(Date.now() + 86400000),
-      code: "999999", qrPayload: "t" } });
+    const user = await tx.user.create({ data: { estateId: estateA, phoneE164: `+23488${Date.now().toString().slice(-8)}`, name: "R", role: "RESIDENT", status: "ACTIVE" } });
+    await tx.guestPass.create({ data: { estateId: estateA, unitId: u.id, createdBy: user.id, guestName: "G", validFrom: new Date(), validTo: new Date(Date.now() + 86400000), code: "999999", qrPayload: "t" } });
   });
 });
 afterAll(async () => {
@@ -1418,14 +1552,18 @@ describe("Auth / OTP", () => {
 });
 EOF
 
-mkdir -p apps/admin apps/mobile-guard apps/mobile-resident packages
+mkdir -p apps/admin apps/mobile-guard apps/mobile-resident
 echo "Admin ships in m10." > apps/admin/README.md
 echo "Guard app ships in m11." > apps/mobile-guard/README.md
 echo "Resident app ships in m12." > apps/mobile-resident/README.md
-echo "Shared ships in m03." > packages/README.md
 
 chmod +x apps/api/scripts/*.mjs || true
 
 echo ""
-echo "✅ Bootstrap patched: three tsconfigs, lint script fixed."
+echo "✅ Bootstrap patched:"
+echo "   - Complete Prisma schema with every back-relation"
+echo "   - @oikusnexus/shared declared as workspace dep"
+echo "   - packages/shared is buildable from day 1"
+echo "   - tsconfig: paths → shared/src, so tsc resolves before build"
+echo ""
 echo "Next: m03 → m04 → m05 → m06 → m07 → m08 → m09 → m10 → m11"
