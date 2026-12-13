@@ -2,9 +2,10 @@
 # =============================================================
 # OikusNexus — m09.sh  (Milestone 9, corrected)
 # Notices + Super-admin + Acceptance harness
-# FIX: writes the COMPLETE app.module.ts listing every module.
-#      Previous versions used string-replace and silently missed
-#      VisitsModule, AlarmsModule, IncidentsModule, UploadsModule.
+# Fixes:
+#   - notices.service.ts: Set<string> built with a type-narrowing
+#     predicate, not .filter(Boolean) (which doesn't narrow in TS).
+#   - app.module.ts: written wholesale with every module listed.
 # =============================================================
 set -euo pipefail
 
@@ -13,7 +14,7 @@ if [ ! -f "apps/api/src/incidents/incidents.service.ts" ]; then
   exit 1
 fi
 
-echo "→ M9: notices + super-admin (app.module.ts owned here)"
+echo "→ M9: notices + super-admin"
 
 # ── Notices ──
 mkdir -p apps/api/src/notices/dto
@@ -81,11 +82,22 @@ export class NoticesService {
       tx.noticeRead.findMany({ where: { estateId, userId } })
     );
     const readSet = new Set(reads.map((r) => r.noticeId));
+
     const households = await withTenant(estateId, (tx) =>
-      tx.householdMember.findMany({ where: { estateId, userId }, include: { unit: { select: { id: true, block: true } } } })
+      tx.householdMember.findMany({
+        where: { estateId, userId },
+        include: { unit: { select: { id: true, block: true } } }
+      })
     );
-    const blocks = new Set(households.map((h) => h.unit.block).filter(Boolean));
-    const unitIds = new Set(households.map((h) => h.unit.id));
+
+    // THE FIX: type-narrowing predicate instead of `.filter(Boolean)`.
+    const blocks = new Set<string>(
+      households
+        .map((h) => h.unit.block)
+        .filter((b): b is string => typeof b === "string" && b.length > 0)
+    );
+    const unitIds = new Set<string>(households.map((h) => h.unit.id));
+
     return notices
       .filter((n) => this.applies(n.audience as any, blocks, unitIds))
       .map((n) => ({ ...n, read: readSet.has(n.id) }))
@@ -409,7 +421,7 @@ fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
 JS
 
 # ═════════════════════════════════════════════════════════════
-# THE KEY FIX: full app.module.ts with every module
+# Full app.module.ts — every module listed
 # ═════════════════════════════════════════════════════════════
 cat > apps/api/src/app.module.ts <<'EOF'
 import { Module } from "@nestjs/common";
@@ -530,6 +542,31 @@ describe("M9 / Notices", () => {
     });
     expect(stats.audit).toBe(stats.notices);
   });
+
+  it("block-scoped notices only reach that block", async () => {
+    const unitB = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+      return tx.unit.create({ data: { estateId, block: "B", label: "1", displayName: "B1" } });
+    });
+    const resB = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+      const u = await tx.user.create({ data: { estateId, phoneE164: "+2349777000098", name: "Res B", role: "RESIDENT", status: "ACTIVE" } });
+      await tx.householdMember.create({ data: { estateId, userId: u.id, unitId: unitB.id } });
+      return u.id;
+    });
+    const tokenB = sign(resB, estateId, "RESIDENT");
+
+    await request(app.getHttpServer()).post("/api/v1/notices")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ title: "Block A only", body: "Paving", audience: { scope: "block", block: "A" } }).expect(201);
+
+    const bList = await request(app.getHttpServer()).get("/api/v1/notices")
+      .set("Authorization", `Bearer ${tokenB}`).expect(200);
+    const aList = await request(app.getHttpServer()).get("/api/v1/notices")
+      .set("Authorization", `Bearer ${residentToken}`).expect(200);
+    expect(bList.body.some((n: any) => n.title === "Block A only")).toBe(false);
+    expect(aList.body.some((n: any) => n.title === "Block A only")).toBe(true);
+  });
 });
 
 describe("M9 / Super-admin", () => {
@@ -545,10 +582,7 @@ describe("M9 / Super-admin", () => {
   });
 });
 
-// ═════════════════════════════════════════════════════════════
-// THE FIX VERIFICATION: every module is reachable
-// ═════════════════════════════════════════════════════════════
-describe("M9 / Module registration (regression test for the wiring bug)", () => {
+describe("M9 / Module registration (regression test)", () => {
   const modules = [
     { path: "/api/v1/units",      name: "units",      method: "get" as const },
     { path: "/api/v1/users",      name: "users",      method: "get" as const },
@@ -561,9 +595,8 @@ describe("M9 / Module registration (regression test for the wiring bug)", () => 
     { path: "/api/v1/notices",    name: "notices",    method: "get" as const }
   ];
   for (const m of modules) {
-    it(`${m.name} module is registered (returns 401, not 404)`, async () => {
+    it(`${m.name} module is registered (401, not 404)`, async () => {
       const res = await request(app.getHttpServer())[m.method](m.path);
-      // 401 = route exists, auth required. 404 = module never registered.
       expect(res.status).toBe(401);
     });
   }
@@ -571,4 +604,4 @@ describe("M9 / Module registration (regression test for the wiring bug)", () => 
 EOF
 
 echo ""
-echo "✅ m09.sh applied. app.module.ts now lists every module."
+echo "✅ m09.sh applied. Set<string> narrowed with type predicate."
