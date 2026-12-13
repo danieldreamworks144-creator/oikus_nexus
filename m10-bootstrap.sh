@@ -827,11 +827,12 @@ export default function OnboardingPage() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  // Guard emails — simple one-by-one form
+  // Create an active account so the guard can request their own sign-in code.
   const [guardPhone, setGuardPhone] = useState("");
   const [guardName, setGuardName] = useState("");
   const [guardsAdded, setGuardsAdded] = useState<Array<{ phone: string; name: string }>>([]);
   const [guardErr, setGuardErr] = useState<string | null>(null);
+  const [savingGuard, setSavingGuard] = useState(false);
 
   useEffect(() => {
     if (!isLoggedIn()) router.push("/login");
@@ -840,31 +841,30 @@ export default function OnboardingPage() {
   async function importCsv() {
     setImporting(true); setErr(null); setResult(null);
     try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1"}/users/import`, {
+      const imported = await api<ImportResult>("/users/import", {
         method: "POST",
-        headers: {
-          "Content-Type": "text/csv",
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
+        headers: { "Content-Type": "text/csv" },
         body: csv
       });
-      if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
-      setResult(await res.json());
+      setResult(imported);
     } catch (e) { setErr(errorMessage(e)); }
     finally { setImporting(false); }
   }
 
   async function addGuard(e: React.FormEvent) {
-    e.preventDefault(); setGuardErr(null);
+    e.preventDefault();
+    if (savingGuard) return;
+    setGuardErr(null); setSavingGuard(true);
     try {
-      await api("/users/invite", {
+      const guard = await api<{ phoneE164: string; name: string; status: string }>("/users", {
         method: "POST",
-        body: JSON.stringify({ phoneE164: guardPhone, name: guardName, role: "GUARD" })
+        body: JSON.stringify({ phoneE164: guardPhone.trim(), name: guardName.trim(), role: "GUARD" })
       });
-      setGuardsAdded((g) => [...g, { phone: guardPhone, name: guardName }]);
+      if (guard.status !== "ACTIVE") throw new Error("Guard account was saved but is not active.");
+      setGuardsAdded((g) => [...g, { phone: guard.phoneE164, name: guard.name }]);
       setGuardPhone(""); setGuardName("");
     } catch (e) { setGuardErr(errorMessage(e)); }
+    finally { setSavingGuard(false); }
   }
 
   function downloadSample() {
@@ -881,7 +881,7 @@ export default function OnboardingPage() {
       <main className="flex-1 p-8 max-w-4xl">
         <h1 className="text-3xl font-bold text-navy mb-2">Onboard estate</h1>
         <p className="text-sm text-gray-600 mb-8">
-          Add residents in bulk with CSV, then invite guards.
+          Add residents in bulk with CSV, then create guard accounts.
         </p>
 
         <section className="bg-white border border-gray-200 rounded-lg p-6 mb-6">
@@ -932,13 +932,16 @@ export default function OnboardingPage() {
         </section>
 
         <section className="bg-white border border-gray-200 rounded-lg p-6">
-          <h2 className="text-xl font-semibold text-navy mb-3">2. Invite guards</h2>
-          <form onSubmit={addGuard} className="flex gap-2 mb-4">
+          <h2 className="text-xl font-semibold text-navy mb-3">2. Add guards</h2>
+          <p className="text-sm text-gray-600 mb-3">After you add a guard, they can open the guard app and request a sign-in code with this number.</p>
+          <form onSubmit={addGuard} className="flex flex-wrap gap-2 mb-4">
             <input value={guardName} onChange={(e) => setGuardName(e.target.value)}
-                   placeholder="Name" className="border rounded px-3 py-2 flex-1" />
+                   required maxLength={120} aria-label="Guard name" placeholder="Name" className="border rounded px-3 py-2 flex-1" />
             <input value={guardPhone} onChange={(e) => setGuardPhone(e.target.value)}
-                   placeholder="+234..." className="border rounded px-3 py-2 flex-1" />
-            <button className="bg-amber text-navy font-semibold rounded px-4 py-2">Invite</button>
+                   required type="tel" aria-label="Guard phone number" placeholder="+234..." className="border rounded px-3 py-2 flex-1" />
+            <button type="submit" disabled={savingGuard} className="bg-amber text-navy font-semibold rounded px-4 py-2 disabled:opacity-50">
+              {savingGuard ? "Adding…" : "Add guard"}
+            </button>
           </form>
           {guardErr && <p className="text-red-600 text-sm mb-3">{guardErr}</p>}
           {guardsAdded.length > 0 && (
