@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # =============================================================
-# OikusNexus — m11.sh  (Milestone 11, polished)
+# OikusNexus — m11.sh  (Milestone 11)
 # Guard app with:
 #   - Real QR scanning (expo-camera)
 #   - Walk-in form with camera photo + live approval status
-#   - Offline queue drain on reconnect
+#   - Offline queue drain with FAILURE TRACKING
 #   - Online indicator via expo-network
-#   - Alarm takeover screen with WS ack buttons
+#   - Alarm takeover screen
 #   - Refresh-token handling
-#   - FCM push registration on login
+#   - FCM push registration
 #
-# Prereq: m10.sh applied
-# Run from oikusnexus/ root:  chmod +x m11.sh && ./m11.sh
+# Fixes round 6:
+#   - sync.ts no longer silently drops rejected items; marks them
+#     failed_reason and exposes them to the guard
+#   - New FailedItemsScreen to view/retry/dismiss failed items
+#   - HomeScreen shows a red banner when failed > 0
 # =============================================================
 set -euo pipefail
 
@@ -20,7 +23,7 @@ if [ ! -d "apps/admin" ]; then
   exit 1
 fi
 
-echo "→ M11: guard app (polished)"
+echo "→ M11: guard app"
 
 rm -rf apps/mobile-guard
 mkdir -p apps/mobile-guard/src/{screens,lib}
@@ -47,6 +50,7 @@ cat > apps/mobile-guard/package.json <<'EOF'
     "expo-notifications": "~0.28.0",
     "expo-device": "~6.0.1",
     "expo-constants": "~16.0.2",
+    "expo-file-system": "~17.0.1",
     "react": "18.2.0",
     "react-native": "0.74.5",
     "socket.io-client": "^4.7.5"
@@ -147,7 +151,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
 export const API_BASE = API;
 EOF
 
-# ── db.ts ──
+# ── db.ts: adds failed_reason + failed queries ──
 cat > apps/mobile-guard/src/db.ts <<'EOF'
 import * as SQLite from "expo-sqlite/legacy";
 
@@ -159,6 +163,8 @@ export interface QueueRow {
   path: string;
   body: string | null;
   created_at: number;
+  failed_reason: string | null;
+  synced: number;
 }
 
 export function initDb() {
@@ -169,8 +175,22 @@ export function initDb() {
       path TEXT NOT NULL,
       body TEXT,
       created_at INTEGER NOT NULL,
-      synced INTEGER DEFAULT 0
+      synced INTEGER DEFAULT 0,
+      failed_reason TEXT
     )`);
+    tx.executeSql(
+      "PRAGMA table_info(queue)",
+      [],
+      (_: any, { rows }: any) => {
+        let hasFailed = false;
+        for (let i = 0; i < rows.length; i++) {
+          if (rows.item(i).name === "failed_reason") hasFailed = true;
+        }
+        if (!hasFailed) {
+          tx.executeSql("ALTER TABLE queue ADD COLUMN failed_reason TEXT", []);
+        }
+      }
+    );
   });
 }
 
@@ -187,7 +207,19 @@ export function pendingCount(): Promise<number> {
   return new Promise((resolve) => {
     db.transaction((tx: any) => {
       tx.executeSql(
-        "SELECT COUNT(*) as c FROM queue WHERE synced = 0",
+        "SELECT COUNT(*) as c FROM queue WHERE synced = 0 AND failed_reason IS NULL",
+        [],
+        (_: any, { rows }: any) => resolve(rows.item(0).c as number)
+      );
+    });
+  });
+}
+
+export function failedCount(): Promise<number> {
+  return new Promise((resolve) => {
+    db.transaction((tx: any) => {
+      tx.executeSql(
+        "SELECT COUNT(*) as c FROM queue WHERE failed_reason IS NOT NULL",
         [],
         (_: any, { rows }: any) => resolve(rows.item(0).c as number)
       );
@@ -199,7 +231,23 @@ export function pendingRows(): Promise<QueueRow[]> {
   return new Promise((resolve) => {
     db.transaction((tx: any) => {
       tx.executeSql(
-        "SELECT id, method, path, body, created_at FROM queue WHERE synced = 0 ORDER BY id ASC LIMIT 50",
+        "SELECT id, method, path, body, created_at, failed_reason, synced FROM queue WHERE synced = 0 AND failed_reason IS NULL ORDER BY id ASC LIMIT 50",
+        [],
+        (_: any, { rows }: any) => {
+          const out: QueueRow[] = [];
+          for (let i = 0; i < rows.length; i++) out.push(rows.item(i));
+          resolve(out);
+        }
+      );
+    });
+  });
+}
+
+export function failedRows(): Promise<QueueRow[]> {
+  return new Promise((resolve) => {
+    db.transaction((tx: any) => {
+      tx.executeSql(
+        "SELECT id, method, path, body, created_at, failed_reason, synced FROM queue WHERE failed_reason IS NOT NULL ORDER BY id DESC LIMIT 100",
         [],
         (_: any, { rows }: any) => {
           const out: QueueRow[] = [];
@@ -213,16 +261,28 @@ export function pendingRows(): Promise<QueueRow[]> {
 
 export function markSynced(id: number) {
   db.transaction((tx: any) => {
-    tx.executeSql("UPDATE queue SET synced = 1 WHERE id = ?", [id]);
+    tx.executeSql("UPDATE queue SET synced = 1, failed_reason = NULL WHERE id = ?", [id]);
+  });
+}
+
+export function markFailed(id: number, reason: string) {
+  db.transaction((tx: any) => {
+    tx.executeSql("UPDATE queue SET failed_reason = ? WHERE id = ?", [reason, id]);
+  });
+}
+
+export function clearFailed(id: number) {
+  db.transaction((tx: any) => {
+    tx.executeSql("DELETE FROM queue WHERE id = ?", [id]);
   });
 }
 EOF
 
-# ── sync.ts ──
+# ── sync.ts: real failure tracking ──
 cat > apps/mobile-guard/src/lib/sync.ts <<'EOF'
 import * as Network from "expo-network";
 import { api } from "../api";
-import { pendingRows, markSynced, pendingCount } from "../db";
+import { pendingRows, markSynced, markFailed, pendingCount, failedCount } from "../db";
 
 let draining = false;
 
@@ -250,10 +310,12 @@ export async function drainQueue(): Promise<{ synced: number; failed: number }> 
         synced++;
       } catch (e) {
         const msg = (e as Error).message;
-        if (msg.startsWith("400") || msg.startsWith("409") || msg.startsWith("404")) {
-          markSynced(row.id);
+        if (msg.startsWith("400") || msg.startsWith("404") || msg.startsWith("409")) {
+          // Server rejected it — record the reason and stop retrying
+          markFailed(row.id, explain(msg, row));
           failed++;
         }
+        // 5xx / NETWORK → leave in queue, retry next drain
       }
     }
   } finally {
@@ -262,12 +324,23 @@ export async function drainQueue(): Promise<{ synced: number; failed: number }> 
   return { synced, failed };
 }
 
-export function useSyncStatus(onUpdate: (pending: number, online: boolean) => void) {
+function explain(msg: string, row: { path: string }): string {
+  if (msg.startsWith("409:")) return "Server says this was already recorded.";
+  if (msg.startsWith("404:")) return "Unit or visitor no longer exists.";
+  if (msg.startsWith("400:")) {
+    if (row.path.includes("/walkin")) return "Unit ID or visitor rejected — check the unit.";
+    return "Server rejected this action.";
+  }
+  return "Rejected by server.";
+}
+
+export function useSyncStatus(onUpdate: (pending: number, failed: number, online: boolean) => void) {
   const tick = async () => {
     await drainQueue();
     const pending = await pendingCount();
+    const failed = await failedCount();
     const online = await isOnline();
-    onUpdate(pending, online);
+    onUpdate(pending, failed, online);
   };
   const interval = setInterval(tick, 5000);
   tick();
@@ -335,7 +408,7 @@ export function disconnectSocket() {
 }
 EOF
 
-# ── notifications.ts (FCM registration) ──
+# ── notifications.ts ──
 cat > apps/mobile-guard/src/lib/notifications.ts <<'EOF'
 import * as Notifications from "expo-notifications";
 import * as Device from "expo-device";
@@ -387,13 +460,13 @@ export async function registerForPush(): Promise<string | null> {
       })
     }).catch(() => {});
     return token;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
 EOF
 
-# ── upload.ts (photo upload) ──
+# ── upload.ts ──
 cat > apps/mobile-guard/src/lib/upload.ts <<'EOF'
 import * as FileSystem from "expo-file-system";
 import { api } from "../api";
@@ -432,7 +505,7 @@ export async function uploadVisitPhoto(photoUri: string): Promise<string | null>
 }
 EOF
 
-# ── LoginScreen (adds FCM register on success) ──
+# ── LoginScreen ──
 cat > apps/mobile-guard/src/screens/LoginScreen.tsx <<'EOF'
 import { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert } from "react-native";
@@ -499,7 +572,7 @@ const s = StyleSheet.create({
 });
 EOF
 
-# ── HomeScreen (adds WS handlers for visit decisions) ──
+# ── HomeScreen with failed banner ──
 cat > apps/mobile-guard/src/screens/HomeScreen.tsx <<'EOF'
 import { useState, useEffect } from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
@@ -509,21 +582,24 @@ import ScanScreen from "./ScanScreen";
 import WalkinScreen from "./WalkinScreen";
 import AlarmScreen from "./AlarmScreen";
 import VisitorListScreen from "./VisitorListScreen";
+import FailedItemsScreen from "./FailedItemsScreen";
 
 type Screen =
   | { kind: "home" }
   | { kind: "scan" }
   | { kind: "walkin" }
   | { kind: "visitors" }
+  | { kind: "failed" }
   | { kind: "alarm"; alarm: AlarmEvent };
 
 export default function HomeScreen({ onLogout }: { onLogout: () => void }) {
   const [screen, setScreen] = useState<Screen>({ kind: "home" });
   const [pending, setPending] = useState(0);
+  const [failed, setFailed] = useState(0);
   const [online, setOnline] = useState(true);
 
   useEffect(() => {
-    const cleanup = useSyncStatus((p, o) => { setPending(p); setOnline(o); });
+    const cleanup = useSyncStatus((p, f, o) => { setPending(p); setFailed(f); setOnline(o); });
     return cleanup;
   }, []);
 
@@ -539,6 +615,7 @@ export default function HomeScreen({ onLogout }: { onLogout: () => void }) {
   if (screen.kind === "scan") return <ScanScreen onBack={() => setScreen({ kind: "home" })} />;
   if (screen.kind === "walkin") return <WalkinScreen onBack={() => setScreen({ kind: "home" })} />;
   if (screen.kind === "visitors") return <VisitorListScreen onBack={() => setScreen({ kind: "home" })} />;
+  if (screen.kind === "failed") return <FailedItemsScreen onBack={() => setScreen({ kind: "home" })} />;
   if (screen.kind === "alarm") return <AlarmScreen alarm={screen.alarm} onDone={() => setScreen({ kind: "home" })} />;
 
   return (
@@ -549,6 +626,15 @@ export default function HomeScreen({ onLogout }: { onLogout: () => void }) {
         </Text>
         <TouchableOpacity onPress={onLogout}><Text style={s.lo}>Sign out</Text></TouchableOpacity>
       </View>
+
+      {failed > 0 && (
+        <TouchableOpacity style={s.failed} onPress={() => setScreen({ kind: "failed" })}>
+          <Text style={s.failedT}>
+            ⚠️ {failed} action{failed === 1 ? "" : "s"} failed to sync — tap to review
+          </Text>
+        </TouchableOpacity>
+      )}
+
       <View style={s.actions}>
         <TouchableOpacity style={[s.big, s.primary]} onPress={() => setScreen({ kind: "scan" })}>
           <Text style={s.bigT}>Scan pass</Text>
@@ -566,9 +652,11 @@ export default function HomeScreen({ onLogout }: { onLogout: () => void }) {
 
 const s = StyleSheet.create({
   c: { flex: 1, backgroundColor: "#0F2A44", padding: 16, paddingTop: 60 },
-  top: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 24 },
+  top: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   status: { color: "#F5A623", fontSize: 16, fontWeight: "600" },
   lo: { color: "#fff", fontSize: 14 },
+  failed: { backgroundColor: "#7F1D1D", padding: 14, borderRadius: 10, marginBottom: 16 },
+  failedT: { color: "#fff", fontSize: 14, fontWeight: "600" },
   actions: { flex: 1, justifyContent: "center", gap: 16 },
   big: { paddingVertical: 32, borderRadius: 16, alignItems: "center" },
   primary: { backgroundColor: "#F5A623" },
@@ -578,7 +666,85 @@ const s = StyleSheet.create({
 });
 EOF
 
-# ── ScanScreen (unchanged from previous) ──
+# ── FailedItemsScreen ──
+cat > apps/mobile-guard/src/screens/FailedItemsScreen.tsx <<'EOF'
+import { useState, useEffect } from "react";
+import { View, Text, TouchableOpacity, StyleSheet, FlatList } from "react-native";
+import { failedRows, clearFailed, type QueueRow } from "../db";
+import { drainQueue } from "../lib/sync";
+
+export default function FailedItemsScreen({ onBack }: { onBack: () => void }) {
+  const [rows, setRows] = useState<QueueRow[]>([]);
+
+  async function load() { setRows(await failedRows()); }
+  useEffect(() => { load(); }, []);
+
+  async function retry() {
+    for (const r of rows) clearFailed(r.id);
+    await drainQueue();
+    load();
+  }
+
+  function label(row: QueueRow): string {
+    try {
+      const body = JSON.parse(row.body ?? "{}");
+      if (body.visitorName) return `Walk-in: ${body.visitorName}`;
+      return row.path;
+    } catch { return row.path; }
+  }
+
+  return (
+    <View style={s.c}>
+      <TouchableOpacity onPress={onBack} style={s.back}>
+        <Text style={s.backT}>← Back</Text>
+      </TouchableOpacity>
+      <Text style={s.t}>Failed actions</Text>
+      <Text style={s.sub}>The server rejected these. Review, then retry or dismiss.</Text>
+      {rows.length === 0 ? (
+        <Text style={s.muted}>Nothing failed.</Text>
+      ) : (
+        <>
+          <FlatList
+            data={rows}
+            keyExtractor={(r) => String(r.id)}
+            renderItem={({ item }) => (
+              <View style={s.row}>
+                <Text style={s.name}>{label(item)}</Text>
+                <Text style={s.reason}>{item.failed_reason}</Text>
+                <Text style={s.time}>{new Date(item.created_at).toLocaleString()}</Text>
+                <TouchableOpacity style={s.dismiss} onPress={() => { clearFailed(item.id); load(); }}>
+                  <Text style={s.dismissT}>Dismiss</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          />
+          <TouchableOpacity style={s.retry} onPress={retry}>
+            <Text style={s.retryT}>Retry all</Text>
+          </TouchableOpacity>
+        </>
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  c: { flex: 1, backgroundColor: "#0F2A44", padding: 16, paddingTop: 60 },
+  back: { marginBottom: 16 }, backT: { color: "#F5A623", fontSize: 16 },
+  t: { color: "#fff", fontSize: 24, fontWeight: "700", marginBottom: 4 },
+  sub: { color: "#94a3b8", fontSize: 14, marginBottom: 16 },
+  muted: { color: "#94a3b8", textAlign: "center", marginTop: 40 },
+  row: { backgroundColor: "rgba(255,255,255,0.06)", padding: 12, borderRadius: 8, marginBottom: 8 },
+  name: { color: "#fff", fontSize: 15, fontWeight: "600" },
+  reason: { color: "#f87171", fontSize: 13, marginTop: 4 },
+  time: { color: "#64748b", fontSize: 12, marginTop: 4 },
+  dismiss: { alignSelf: "flex-start", marginTop: 8, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 6, backgroundColor: "#334155" },
+  dismissT: { color: "#fff", fontSize: 12, fontWeight: "600" },
+  retry: { backgroundColor: "#F5A623", padding: 16, borderRadius: 12, alignItems: "center", marginTop: 16 },
+  retryT: { color: "#0F2A44", fontSize: 16, fontWeight: "700" }
+});
+EOF
+
+# ── ScanScreen (from previous polish) ──
 cat > apps/mobile-guard/src/screens/ScanScreen.tsx <<'EOF'
 import { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from "react-native";
@@ -614,8 +780,12 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
     return (
       <View style={s.c}>
         <Text style={s.t}>Camera permission needed</Text>
-        <TouchableOpacity style={s.b} onPress={requestPermission}><Text style={s.bt}>Allow camera</Text></TouchableOpacity>
-        <TouchableOpacity style={s.secondary} onPress={() => setManual(true)}><Text style={s.bt}>Type code instead</Text></TouchableOpacity>
+        <TouchableOpacity style={s.b} onPress={requestPermission}>
+          <Text style={s.bt}>Allow camera</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.secondary} onPress={() => setManual(true)}>
+          <Text style={s.bt}>Type code instead</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -656,12 +826,15 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
   return (
     <View style={{ flex: 1, backgroundColor: "#000" }}>
       <CameraView
-        style={{ flex: 1 }} facing="back"
+        style={{ flex: 1 }}
+        facing="back"
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
         onBarcodeScanned={scanned ? undefined : (r) => onQrScanned(r.data)}
       />
       <View style={s.overlay}>
-        <TouchableOpacity onPress={onBack} style={s.overlayBack}><Text style={s.overlayBackT}>← Back</Text></TouchableOpacity>
+        <TouchableOpacity onPress={onBack} style={s.overlayBack}>
+          <Text style={s.overlayBackT}>← Back</Text>
+        </TouchableOpacity>
         <Text style={s.overlayHint}>Point at the guest's QR code</Text>
         <TouchableOpacity onPress={() => setManual(true)} style={s.overlayManual}>
           <Text style={s.overlayManualT}>Type code instead</Text>
@@ -674,7 +847,8 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
 
 const s = StyleSheet.create({
   c: { flex: 1, backgroundColor: "#0F2A44", padding: 16, paddingTop: 60 },
-  back: { marginBottom: 24 }, backT: { color: "#F5A623", fontSize: 16 },
+  back: { marginBottom: 24 },
+  backT: { color: "#F5A623", fontSize: 16 },
   t: { color: "#fff", fontSize: 24, fontWeight: "700", marginBottom: 24 },
   i: { backgroundColor: "#fff", padding: 18, fontSize: 22, borderRadius: 8, marginBottom: 16, textAlign: "center" },
   b: { backgroundColor: "#F5A623", padding: 20, borderRadius: 12, alignItems: "center" },
@@ -684,14 +858,15 @@ const s = StyleSheet.create({
   resT: { color: "#fff", fontSize: 28, fontWeight: "800", textAlign: "center" },
   resSub: { color: "#fff", fontSize: 18, textAlign: "center", marginTop: 8 },
   overlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, padding: 16, paddingTop: 60 },
-  overlayBack: { paddingVertical: 8 }, overlayBackT: { color: "#fff", fontSize: 16 },
+  overlayBack: { paddingVertical: 8 },
+  overlayBackT: { color: "#fff", fontSize: 16 },
   overlayHint: { color: "#fff", textAlign: "center", marginTop: 40, fontSize: 16, backgroundColor: "rgba(0,0,0,0.6)", padding: 12, borderRadius: 8, alignSelf: "center" },
   overlayManual: { position: "absolute", bottom: 40, left: 24, right: 24, backgroundColor: "rgba(255,255,255,0.15)", padding: 16, borderRadius: 8 },
   overlayManualT: { color: "#fff", textAlign: "center", fontSize: 16, fontWeight: "600" }
 });
 EOF
 
-# ── WalkinScreen: photo upload + live approval status ──
+# ── WalkinScreen ──
 cat > apps/mobile-guard/src/screens/WalkinScreen.tsx <<'EOF'
 import { useState, useEffect, useRef } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Image, ActivityIndicator } from "react-native";
@@ -833,19 +1008,14 @@ export default function WalkinScreen({ onBack }: { onBack: () => void }) {
     <ScrollView style={s.c} contentContainerStyle={{ paddingBottom: 40 }}>
       <TouchableOpacity onPress={onBack} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
       <Text style={s.t}>Log walk-in visitor</Text>
-
       <Text style={s.label}>Unit ID</Text>
       <TextInput value={unitId} onChangeText={setUnitId} placeholder="paste unit id" style={s.i} placeholderTextColor="#999" />
-
       <Text style={s.label}>Visitor name</Text>
       <TextInput value={visitorName} onChangeText={setVisitorName} style={s.i} placeholderTextColor="#999" />
-
       <Text style={s.label}>Phone (optional)</Text>
       <TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" style={s.i} placeholderTextColor="#999" />
-
       <Text style={s.label}>Purpose (optional)</Text>
       <TextInput value={purpose} onChangeText={setPurpose} style={s.i} placeholderTextColor="#999" />
-
       <Text style={s.label}>Photo</Text>
       {photoUri ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -857,7 +1027,6 @@ export default function WalkinScreen({ onBack }: { onBack: () => void }) {
           <Text style={s.bt}>Take photo</Text>
         </TouchableOpacity>
       )}
-
       <TouchableOpacity style={s.b} onPress={submit} disabled={phase.kind === "sending"}>
         <Text style={s.bt}>{phase.kind === "sending" ? "Sending…" : "Request approval"}</Text>
       </TouchableOpacity>
@@ -884,7 +1053,7 @@ const s = StyleSheet.create({
 });
 EOF
 
-# ── VisitorListScreen (unchanged) ──
+# ── VisitorListScreen ──
 cat > apps/mobile-guard/src/screens/VisitorListScreen.tsx <<'EOF'
 import { useState, useEffect } from "react";
 import { View, Text, TouchableOpacity, StyleSheet, FlatList, Alert } from "react-native";
@@ -948,7 +1117,7 @@ const s = StyleSheet.create({
 });
 EOF
 
-# ── AlarmScreen (unchanged) ──
+# ── AlarmScreen ──
 cat > apps/mobile-guard/src/screens/AlarmScreen.tsx <<'EOF'
 import { useEffect } from "react";
 import { View, Text, TouchableOpacity, StyleSheet, Vibration } from "react-native";
@@ -1024,6 +1193,5 @@ export default function App() {
 EOF
 
 echo ""
-echo "✅ m11.sh (polished) applied."
-echo "   Adds: walk-in photo capture + upload, live approval status"
-echo "         via WebSocket, FCM registration on login."
+echo "✅ m11.sh applied."
+echo "   Failed queue items are surfaced and can be reviewed/retried/dismissed."
