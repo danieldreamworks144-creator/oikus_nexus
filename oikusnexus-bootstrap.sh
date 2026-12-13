@@ -1089,6 +1089,13 @@ export class RedisService implements OnModuleDestroy {
   del(k: string) { return this.client.del(k); }
   incr(k: string) { return this.client.incr(k); }
   expire(k: string, s: number) { return this.client.expire(k, s); }
+  async countWithinWindow(key: string, seconds: number) {
+    const value = await this.client.eval(
+      "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return n",
+      1, key, seconds
+    );
+    return Number(value);
+  }
   onModuleDestroy() { this.client.disconnect(); }
 }
 EOF
@@ -1361,14 +1368,41 @@ export class OtpService {
   }
 }
 EOF
+cat > apps/api/src/auth/admin-password.ts <<'EOF'
+import { pbkdf2, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+
+const derive = promisify(pbkdf2);
+const format = /^pbkdf2-sha256\$600000\$([a-f0-9]{32})\$([a-f0-9]{64})$/;
+
+export async function verifyAdminPassword(password: string, stored?: string | null) {
+  const match = format.exec(stored ?? "");
+  const salt = match ? Buffer.from(match[1], "hex") : Buffer.alloc(16);
+  const expected = match ? Buffer.from(match[2], "hex") : Buffer.alloc(32);
+  const actual = await derive(password, salt, 600_000, 32, "sha256");
+  return timingSafeEqual(actual, expected) && Boolean(match);
+}
+EOF
+
+cat > apps/api/src/auth/dto/admin-password.dto.ts <<'EOF'
+import { IsString, Length, Matches } from "class-validator";
+
+export class AdminPasswordDto {
+  @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phone!: string;
+  @IsString() @Length(12, 128) password!: string;
+}
+EOF
+
 cat > apps/api/src/auth/auth.service.ts <<'EOF'
-import { ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, HttpException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import bcrypt from "bcrypt";
 import { PrismaService } from "../common/prisma/prisma.service";
 import { RedisService } from "../common/redis/redis.service";
 import { AuditService } from "../common/audit/audit.service";
 import { OtpService } from "./otp.service";
 import { TokenService } from "./token.service";
+import { verifyAdminPassword } from "./admin-password";
 @Injectable()
 export class AuthService {
   constructor(private prisma: PrismaService, private redis: RedisService, private otp: OtpService, private tokens: TokenService, private audit: AuditService) {}
@@ -1388,6 +1422,31 @@ export class AuthService {
     return { ...tokens, user: sanitize(user) };
   }
   async refresh(refreshToken: string, _ip: string) { return this.tokens.rotate(refreshToken); }
+  async verifyEstateAdminPassword(phone: string, password: string, ip: string) {
+    const ipKey = createHash("sha256").update(ip || "unknown").digest("hex");
+    // Increment and set the expiry atomically so failed connections cannot
+    // leave a permanent lockout behind.
+    if (await this.redis.countWithinWindow(`admin_password_ip:${ipKey}`, 900) > 100 ||
+        await this.redis.countWithinWindow(`admin_password_phone:${phone}`, 900) > 8) {
+      throw new HttpException("Too many attempts. Try again later.", 429);
+    }
+    const users = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+      return tx.user.findMany({
+        where: { phoneE164: phone, role: "ESTATE_ADMIN", status: "ACTIVE", deletedAt: null, passwordHash: { not: null } },
+        take: 2
+      });
+    });
+    const user = users.length === 1 ? users[0] : undefined;
+    const valid = await verifyAdminPassword(password, user?.passwordHash);
+    if (!user || !valid) {
+      await this.audit.log({ action: "LOGIN_FAILED", entityType: "Auth", after: { phone: maskPhone(phone), method: "password" }, ip });
+      throw new UnauthorizedException("Invalid phone number or password.");
+    }
+    await this.redis.del(`admin_password_phone:${phone}`);
+    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role, action: "LOGIN_SUCCESS", entityType: "User", entityId: user.id, after: { method: "password" }, ip });
+    return this.tokens.issue({ id: user.id, estateId: user.estateId, role: user.role });
+  }
   async logout(refreshToken: string, _ip: string) { await this.tokens.revoke(refreshToken); return { ok: true }; }
   async setGuardPin(userId: string, pin: string, ip: string) {
     const user = await this.findUserById(userId);
@@ -1435,6 +1494,7 @@ import { Body, Controller, HttpCode, Post, Req } from "@nestjs/common";
 import type { Request } from "express";
 import { AuthService } from "./auth.service";
 import { OtpRequestDto } from "./dto/otp-request.dto";
+import { AdminPasswordDto } from "./dto/admin-password.dto";
 import { OtpVerifyDto } from "./dto/otp-verify.dto";
 import { RefreshDto } from "./dto/refresh.dto";
 import { SetPinDto, VerifyPinDto } from "./dto/guard-pin.dto";
@@ -1445,6 +1505,10 @@ import type { AuthUser } from "./types";
 @Controller("auth")
 export class AuthController {
   constructor(private auth: AuthService) {}
+  @Public() @Post("admin/password") @HttpCode(200)
+  verifyAdminPassword(@Body() dto: AdminPasswordDto, @Req() req: Request) {
+    return this.auth.verifyEstateAdminPassword(dto.phone, dto.password, req.ip ?? "");
+  }
   @Public() @Post("otp/request") @HttpCode(200)
   requestOtp(@Body() dto: OtpRequestDto, @Req() req: Request) { return this.auth.requestOtp(dto.phone, req.ip ?? ""); }
   @Public() @Post("otp/verify") @HttpCode(200)
