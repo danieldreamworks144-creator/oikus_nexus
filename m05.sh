@@ -73,12 +73,12 @@ import type { NotificationPayload } from "./types";
 export class NotificationsService {
   private readonly log = new Logger(NotificationsService.name);
   private readonly adapter = new ConsoleNotificationAdapter();
-  async notifyUser(userId: string, payload: NotificationPayload): Promise<void> {
+  async notifyUser(_estateId: string, userId: string, payload: NotificationPayload): Promise<void> {
     try { await this.adapter.send(userId, payload); }
     catch (e) { this.log.error(`notifyUser(${userId}) failed: ${(e as Error).message}`); }
   }
-  async notifyMany(userIds: string[], payload: NotificationPayload): Promise<void> {
-    await Promise.all(userIds.map((id) => this.notifyUser(id, payload)));
+  async notifyMany(estateId: string, userIds: string[], payload: NotificationPayload): Promise<void> {
+    await Promise.all(userIds.map((id) => this.notifyUser(estateId, id, payload)));
   }
 }
 EOF
@@ -198,7 +198,7 @@ export class VisitsService {
     };
     for (const m of members) {
       this.gateway.emitToUser(m.userId, "visit:pending", ev);
-      this.notify.notifyUser(m.userId, {
+      this.notify.notifyUser(estateId, m.userId, {
         title: "Visitor at the gate",
         body: dto.visitorName + " is at " + unit.displayName,
         data: { visitId: visit.id, type: "walkin" }
@@ -268,7 +268,7 @@ export class VisitsService {
       enteredAt: updated.enteredAt!.toISOString()
     });
     if (updated.hostUserId) {
-      this.notify.notifyUser(updated.hostUserId, {
+      this.notify.notifyUser(estateId, updated.hostUserId, {
         title: "Your guest has entered",
         body: updated.visitorName + " is inside",
         data: { type: "guest_entered", visitId: updated.id }
@@ -316,7 +316,7 @@ export class VisitsService {
         unitId: visit.unitId, checkInAt: visit.checkInAt.toISOString()
       });
       if (visit.hostUserId) {
-        this.notify.notifyUser(visit.hostUserId, {
+        this.notify.notifyUser(estateId, visit.hostUserId, {
           title: "Your guest has arrived",
           body: visit.visitorName + " checked in",
           data: { type: "guest_has_arrived", visitId: visit.id }
@@ -354,7 +354,7 @@ export class VisitsService {
       checkOutAt: updated.checkOutAt!.toISOString()
     });
     if (updated.hostUserId) {
-      this.notify.notifyUser(updated.hostUserId, {
+      this.notify.notifyUser(estateId, updated.hostUserId, {
         title: "Your guest has left",
         body: updated.visitorName + " checked out",
         data: { type: "guest_has_left", visitId: updated.id }
@@ -564,11 +564,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 
 function connectSocket(token: string): Promise<Socket> {
