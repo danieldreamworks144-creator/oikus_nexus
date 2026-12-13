@@ -885,11 +885,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: { in: [estateA, estateB] } } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 
 describe("M3 / Estate signup", () => {
@@ -903,7 +900,7 @@ describe("M3 / Estate signup", () => {
   });
   it("rejects duplicate slug", async () => {
     await request(app.getHttpServer()).post("/api/v1/estates")
-      .send({ name: "Dup", slug: slugA, adminPhone: "+2349111000099", adminName: "X" }).expect(409);
+      .send({ name: "Dup", slug: slugA, adminPhone: "+2349111000099", adminName: "Duplicate Admin" }).expect(409);
   });
 });
 
@@ -1020,7 +1017,7 @@ describe("M3 / Auth required", () => {
   });
   it("POST /estates public", async () => {
     await request(app.getHttpServer()).post("/api/v1/estates")
-      .send({ name: "Pub", slug: `pub-${Date.now()}`, adminPhone: "+2349111000010", adminName: "P" }).expect(201);
+      .send({ name: "Pub", slug: `pub-${Date.now()}`, adminPhone: "+2349111000010", adminName: "Public Admin" }).expect(201);
   });
 });
 EOF
