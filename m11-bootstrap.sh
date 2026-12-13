@@ -3704,7 +3704,7 @@ import { StatusBar } from "expo-status-bar";
 import { getToken, setTokens } from "./src/api";
 import { initDb } from "./src/db";
 import LoginScreen from "./src/screens/LoginScreen";
-import HomeScreen from "./src/screcens/HomeScreen";
+import HomeScreen from "./src/screens/HomeScreen";
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
