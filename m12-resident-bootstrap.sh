@@ -225,14 +225,6 @@ Notifications.setNotificationHandler({
 export async function registerForPush(): Promise<string | null> {
   try {
     if (!Device.isDevice) return null;
-    const { status: existing } = await Notifications.getPermissionsAsync();
-    let final = existing;
-    if (existing !== "granted") {
-      const { status } = await Notifications.requestPermissionsAsync();
-      final = status;
-    }
-    if (final !== "granted") return null;
-
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync("alarms", {
         name: "Alarms",
@@ -242,6 +234,14 @@ export async function registerForPush(): Promise<string | null> {
         sound: "default"
       });
     }
+
+    const { status: existing } = await Notifications.getPermissionsAsync();
+    let final = existing;
+    if (existing !== "granted") {
+      const { status } = await Notifications.requestPermissionsAsync();
+      final = status;
+    }
+    if (final !== "granted") return null;
 
     const projectId =
       Constants.expoConfig?.extra?.eas?.projectId ??
@@ -745,4 +745,4 @@ EOF
 
 echo ""
 echo "✅ m12.sh (polished) applied."
-echo "   Adds: panic live status timeline, FCM registration."
+echo "   Adds: panic live status timeline, Expo push registration."
