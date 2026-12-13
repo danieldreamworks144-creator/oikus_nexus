@@ -324,68 +324,148 @@ EOF
 
 cat > apps/admin/app/login/page.tsx <<'EOF'
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, setToken, errorMessage } from "@/lib/api";
-
 export default function LoginPage() {
+  const [mode, setMode] = useState<"password" | "phone" | "code">("password");
   const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const [stage, setStage] = useState<"phone" | "code">("phone");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const router = useRouter();
 
-  async function requestOtp(e: React.FormEvent) {
-    e.preventDefault(); setError(null); setLoading(true);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setError(""); setBusy(true);
     try {
-      await api("/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) });
-      setStage("code");
-    } catch (err) { setError(errorMessage(err)); }
-    finally { setLoading(false); }
-  }
-  async function verify(e: React.FormEvent) {
-    e.preventDefault(); setError(null); setLoading(true);
-    try {
-      const res = await api<{ accessToken: string }>("/auth/otp/verify", {
-        method: "POST", body: JSON.stringify({ phone, code })
+      if (mode === "phone") {
+        await api("/auth/otp/request", { method: "POST", body: JSON.stringify({ phone: phone.trim() }) });
+        setMode("code");
+        return;
+      }
+      const input = mode === "password" ? { phone: phone.trim(), password } : { phone: phone.trim(), code };
+      const result = await api<{ accessToken: string }>(mode === "password" ? "/auth/admin/password" : "/auth/otp/verify", {
+        method: "POST", body: JSON.stringify(input)
       });
-      setToken(res.accessToken);
+      setPassword(""); setCode("");
+      setToken(result.accessToken);
       router.push("/overview");
-    } catch (err) { setError(errorMessage(err)); }
-    finally { setLoading(false); }
+    } catch (err) {
+      const message = (err as Error).message;
+      setError(message.startsWith("401:") ? (mode === "password" ? "Invalid phone number or password." : "Invalid or expired code.") :
+        message.startsWith("429:") ? "Too many attempts. Try again later." :
+        /^5\d\d:/.test(message) ? "Sign-in is temporarily unavailable. Please try again later." : errorMessage(err));
+    } finally { setBusy(false); }
   }
 
-  return (
-    <div className="min-h-screen flex items-center justify-center">
-      <form onSubmit={stage === "phone" ? requestOtp : verify}
-            className="bg-white p-8 rounded-lg shadow w-full max-w-sm space-y-4">
-        <h1 className="text-2xl font-bold text-navy">OikusNexus Admin</h1>
-        {stage === "phone" ? (
-          <>
-            <p className="text-sm text-gray-600">Enter your phone number</p>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)}
-                   placeholder="+234..." className="w-full border rounded px-3 py-2" />
-            <button disabled={loading}
-                    className="w-full bg-amber text-navy font-semibold rounded py-2 disabled:opacity-50">
-              {loading ? "…" : "Send code"}
-            </button>
-          </>
-        ) : (
-          <>
-            <p className="text-sm text-gray-600">Enter the 6-digit code</p>
-            <input value={code} onChange={(e) => setCode(e.target.value)} maxLength={6}
-                   className="w-full border rounded px-3 py-2" />
-            <button disabled={loading}
-                    className="w-full bg-amber text-navy font-semibold rounded py-2 disabled:opacity-50">
-              {loading ? "…" : "Sign in"}
-            </button>
-          </>
-        )}
-        {error && <p className="text-sm text-red-600">{error}</p>}
-      </form>
+  const field = "mt-1 w-full border rounded px-3 py-2";
+  return <main className="min-h-screen flex items-center justify-center p-4">
+    <form onSubmit={submit} className="bg-white p-8 rounded-lg shadow w-full max-w-sm space-y-4">
+      <h1 className="text-2xl font-bold text-navy">Oikus Nexus Admin</h1>
+      <label className="block text-sm">Phone number
+        <input required type="tel" autoComplete="username" placeholder="+234..." value={phone} disabled={mode === "code"} onChange={(e) => setPhone(e.target.value)} className={field} />
+      </label>
+      {mode === "password" && <label className="block text-sm">Password
+        <input required type="password" autoComplete="current-password" value={password} minLength={12} maxLength={128} onChange={(e) => setPassword(e.target.value)} className={field} />
+      </label>}
+      {mode === "code" && <label className="block text-sm">Six-digit code
+        <input required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" value={code} maxLength={6} onChange={(e) => setCode(e.target.value)} className={field} />
+      </label>}
+      <button disabled={busy} className="w-full bg-amber text-navy font-semibold rounded py-2 disabled:opacity-50">
+        {busy ? "Please wait…" : mode === "phone" ? "Send code" : "Sign in"}
+      </button>
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap justify-between gap-2 text-sm">
+        <button type="button" disabled={busy} className="underline" onClick={() => {
+          setMode(mode === "password" ? "phone" : "password"); setError(""); setCode(""); setPassword("");
+        }}>{mode === "password" ? "Use a one-time code" : "Use a password"}</button>
+        {mode === "password" && <Link href="/password-setup" className="underline">Set up password</Link>}
+      </div>
+    </form>
+  </main>;
+}
+EOF
+
+mkdir -p apps/admin/app/password-setup
+cat > apps/admin/lib/password-setup.ts <<'EOF'
+const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+export async function createPasswordSetupSql(phone: string, password: string) {
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new Error("Use an international phone number, such as +234…");
+  if (password.length < 12 || password.length > 128) throw new Error("Use a password of 12 to 128 characters.");
+  if (!globalThis.crypto?.subtle) throw new Error("Open this page over HTTPS to set a password.");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const hash = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 600_000, hash: "SHA-256" }, key, 256);
+  const encoded = ["pbkdf2-sha256", "600000", hex(salt), hex(new Uint8Array(hash))].join("$");
+  // Only trusted SQL Editor access can save this hash. There is no enrollment endpoint.
+  return [
+    "DO $oikus$",
+    "DECLARE updated_count integer;",
+    "BEGIN",
+    "  PERFORM set_config('app.bypass_rls', 'on', true);",
+    "  UPDATE \"User\" SET \"passwordHash\" = '" + encoded + "', \"updatedAt\" = now()",
+    "  WHERE \"phoneE164\" = '" + phone + "' AND \"role\" = 'ESTATE_ADMIN' AND \"status\" = 'ACTIVE' AND \"deletedAt\" IS NULL;",
+    "  GET DIAGNOSTICS updated_count = ROW_COUNT;",
+    "  IF updated_count <> 1 THEN",
+    "    RAISE EXCEPTION 'Expected one active estate admin. No password was changed.';",
+    "  END IF;",
+    "END;",
+    "$oikus$;",
+    "SELECT 'Admin password saved' AS result;"
+  ].join("\n");
+}
+EOF
+
+cat > apps/admin/app/password-setup/page.tsx <<'EOF'
+"use client";
+import Link from "next/link";
+import { useState } from "react";
+import { createPasswordSetupSql } from "@/lib/password-setup";
+
+export default function PasswordSetup() {
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [sql, setSql] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function generate(e: React.FormEvent) {
+    e.preventDefault(); setMessage("");
+    if (password !== confirm) { setMessage("The passwords don’t match."); return; }
+    setBusy(true);
+    try {
+      setSql(await createPasswordSetupSql(phone.trim(), password));
+      setPassword(""); setConfirm("");
+    } catch (err) { setMessage((err as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(sql); setMessage("Copied. Paste it into Neon’s SQL Editor."); }
+    catch { setMessage("Select the command below and copy it."); }
+  }
+  const field = "mt-1 w-full border rounded px-3 py-2";
+  const button = "w-full bg-amber text-navy font-semibold rounded py-2 disabled:opacity-50";
+  return <main className="min-h-screen flex items-center justify-center p-4">
+    <div className="bg-white p-8 rounded-lg shadow w-full max-w-lg space-y-4">
+      <Link href="/login" className="text-sm underline">Back to sign-in</Link>
+      <h1 className="text-2xl font-bold text-navy">Set up your admin password</h1>
+      <p className="text-sm text-gray-600">Use the number associated with your active estate admin account. Your browser generates a setup command. You need access to Neon’s SQL Editor to save the password.</p>
+      {!sql ? <form onSubmit={generate} className="space-y-3">
+        <label className="block text-sm">Admin phone number<input className={field} required type="tel" autoComplete="username" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+        <label className="block text-sm">New password (at least 12 characters)<input className={field} required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <label className="block text-sm">Confirm password<input className={field} required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>
+        <button className={button} disabled={busy}>{busy ? "Generating…" : "Generate setup command"}</button>
+      </form> : <div className="space-y-3">
+        <p className="text-sm text-gray-600">Copy this command into Neon’s SQL Editor and click Run. Keep the command private. It contains your admin number and a password hash.</p>
+        <button className={button} onClick={copy}>Copy setup command</button>
+        <textarea aria-label="Setup command" readOnly value={sql} rows={6} className="w-full border rounded p-2 font-mono text-xs" />
+      </div>}
+      {message && <p aria-live="polite" className="text-sm">{message}</p>}
     </div>
-  );
+  </main>;
 }
 EOF
 
