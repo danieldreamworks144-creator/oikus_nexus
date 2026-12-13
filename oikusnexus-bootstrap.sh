@@ -118,9 +118,8 @@ S3_BUCKET=oikusnexus-dev
 S3_ACCESS_KEY=oikus
 S3_SECRET_KEY=oikus_dev_secret
 
-FCM_PROJECT_ID=
-FCM_CLIENT_EMAIL=
-FCM_PRIVATE_KEY=
+EXPO_PUSH_ENABLED=false
+EXPO_PUSH_ACCESS_TOKEN=
 
 DEFAULT_APPROVAL_TIMEOUT_SECONDS=120
 DEFAULT_PHOTO_RETENTION_DAYS=90
@@ -285,6 +284,7 @@ cat > apps/api/package.json <<'EOF'
     "@nestjs/jwt": "^10.2.0",
     "@nestjs/passport": "^10.0.3",
     "@nestjs/platform-express": "^10.4.4",
+    "express": "^4.21.2",
     "@oikusnexus/shared": "workspace:*",
     "@prisma/client": "^5.20.0",
     "bcrypt": "^5.1.1",
@@ -369,7 +369,28 @@ EOF
 
 cat > apps/api/vitest.config.ts <<'EOF'
 import { defineConfig } from "vitest/config";
+import ts from "typescript";
+
 export default defineConfig({
+  plugins: [{
+    // Nest uses TypeScript's emitted decorator metadata for dependency injection.
+    name: "nest-decorator-metadata",
+    enforce: "pre",
+    transform(source, id) {
+      if (!id.endsWith(".ts") || id.includes("/node_modules/")) return;
+      const out = ts.transpileModule(source, {
+        fileName: id,
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+          experimentalDecorators: true,
+          emitDecoratorMetadata: true,
+          sourceMap: true
+        }
+      });
+      return { code: out.outputText, map: out.sourceMapText };
+    }
+  }],
   test: {
     environment: "node",
     globals: true,
@@ -399,23 +420,100 @@ EOF
 # AuditLog.estateId — Prisma picks it up from the referenced column.
 # ═════════════════════════════════════════════════════════════
 cat > apps/api/prisma/schema.prisma <<'EOF'
-generator client { provider = "prisma-client-js" }
-datasource db { provider = "postgresql"; url = env("DATABASE_URL") }
+generator client {
+  provider = "prisma-client-js"
+}
 
-enum Role          { RESIDENT HOUSEHOLD_MEMBER GUARD SUPERVISOR ESTATE_ADMIN SUPER_ADMIN }
-enum UserStatus    { INVITED ACTIVE SUSPENDED }
-enum PassType      { ONE_TIME RECURRING }
-enum PassStatus    { ACTIVE REVOKED EXPIRED }
-enum ApprovalStatus{ PENDING APPROVED DENIED NO_RESPONSE }
-enum AlarmType     { SECURITY FIRE MEDICAL OTHER }
-enum AlarmStatus   { OPEN ACKNOWLEDGED ON_THE_WAY ARRIVED RESOLVED }
-enum AlarmEventType{ RECEIVED ACKNOWLEDGED ON_THE_WAY ARRIVED RESOLVED ESCALATED NOTE }
-enum IncidentCategory { SUSPICIOUS_PERSON SUSPICIOUS_VEHICLE THEFT VANDALISM NOISE FIRE_HAZARD OTHER }
-enum IncidentStatus   { NEW UNDER_REVIEW RESOLVED }
-enum NoticePriority   { NORMAL IMPORTANT EMERGENCY }
-enum ShiftStatus      { OPEN CLOSED }
-enum ChargeStatus     { UNPAID PARTIAL PAID OVERDUE }
-enum PaymentStatus    { PENDING SUCCESSFUL FAILED REFUNDED }
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  RESIDENT
+  HOUSEHOLD_MEMBER
+  GUARD
+  SUPERVISOR
+  ESTATE_ADMIN
+  SUPER_ADMIN
+}
+enum UserStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+}
+enum PassType {
+  ONE_TIME
+  RECURRING
+}
+enum PassStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  DENIED
+  NO_RESPONSE
+}
+enum AlarmType {
+  SECURITY
+  FIRE
+  MEDICAL
+  OTHER
+}
+enum AlarmStatus {
+  OPEN
+  ACKNOWLEDGED
+  ON_THE_WAY
+  ARRIVED
+  RESOLVED
+}
+enum AlarmEventType {
+  RECEIVED
+  ACKNOWLEDGED
+  ON_THE_WAY
+  ARRIVED
+  RESOLVED
+  ESCALATED
+  NOTE
+}
+enum IncidentCategory {
+  SUSPICIOUS_PERSON
+  SUSPICIOUS_VEHICLE
+  THEFT
+  VANDALISM
+  NOISE
+  FIRE_HAZARD
+  OTHER
+}
+enum IncidentStatus {
+  NEW
+  UNDER_REVIEW
+  RESOLVED
+}
+enum NoticePriority {
+  NORMAL
+  IMPORTANT
+  EMERGENCY
+}
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+enum ChargeStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  OVERDUE
+}
+enum PaymentStatus {
+  PENDING
+  SUCCESSFUL
+  FAILED
+  REFUNDED
+}
 
 model Estate {
   id            String   @id @default(uuid()) @db.Uuid
@@ -886,9 +984,9 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN NULL;
     END;
     EXECUTE format($p$CREATE POLICY tenant_isolation ON %I
-      USING (("estateId" = current_setting('app.estate_id', true)::uuid
+      USING (("estateId" = NULLIF(current_setting('app.estate_id', true), '')::uuid
              OR current_setting('app.bypass_rls', true) = 'on'))
-      WITH CHECK (("estateId" = current_setting('app.estate_id', true)::uuid
+      WITH CHECK (("estateId" = NULLIF(current_setting('app.estate_id', true), '')::uuid
              OR current_setting('app.bypass_rls', true) = 'on'))$p$, t);
   END LOOP;
 END $$;
@@ -1444,9 +1542,6 @@ beforeAll(async () => {
     }
   });
 });
-afterAll(async () => {
-  await withRlsBypass(async (tx) => { await tx.estate.deleteMany({ where: { id: { in: [estateA, estateB] } } }); });
-});
 describe("tenant isolation", () => {
   it("A cannot see B's passes", async () => {
     const rows = await withTenant(estateA, (tx) => tx.guestPass.findMany());
@@ -1466,10 +1561,10 @@ describe("tenant isolation", () => {
     // Prisma wraps the Postgres trigger error differently across versions,
     // so we assert a rejection rather than a specific message.
     await expect(
-      withRlsBypass((tx) => tx.auditLog.updateMany({ data: { action: "X" } }))
+      withRlsBypass((tx) => tx.auditLog.updateMany({ where: { estateId: estateA }, data: { action: "X" } }))
     ).rejects.toBeDefined();
     await expect(
-      withRlsBypass((tx) => tx.auditLog.deleteMany({}))
+      withRlsBypass((tx) => tx.auditLog.deleteMany({ where: { estateId: estateA } }))
     ).rejects.toBeDefined();
   });
 });
@@ -1494,12 +1589,18 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
-  await withRlsBypass(async (tx) => { await tx.estate.deleteMany({ where: { id: { in: [estateA, estateB] } } }); });
   await rawApp.$disconnect();
 });
 describe("RLS enforcement (DB)", () => {
   it("0 rows without app.estate_id", async () => {
     const rows = await rawApp.$queryRaw`SELECT * FROM "GuestPass"`;
+    expect(rows).toHaveLength(0);
+  });
+  it("an empty tenant setting grants no access and does not cause a UUID error", async () => {
+    const rows = await rawApp.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.estate_id', '', true)`;
+      return tx.guestPass.findMany();
+    });
     expect(rows).toHaveLength(0);
   });
   it("0 rows with different estate", async () => {
@@ -1546,15 +1647,12 @@ beforeAll(async () => {
       await tx.user.create({ data: { estateId, phoneE164: phone, name, role, status: "ACTIVE" } });
     }
   });
-  await redis.del(`otp_req:${adminPhone}`, `otp_req:${guardPhone}`, `otp_req:${residentPhone}`);
+  await Promise.all([adminPhone, guardPhone, residentPhone].map((phone) => redis.del(`otp_req:${phone}`)));
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 describe("Auth / OTP", () => {
   it("requests OTP", async () => {
