@@ -128,78 +128,112 @@ import { StorageService } from "./storage.service";
 export class UploadsModule {}
 EOF
 
-# ── FCM adapter (optional dependency) ──
-cat > apps/api/src/notifications/adapters/fcm.adapter.ts <<'EOF'
-import { Logger } from "@nestjs/common";
+# ── Expo Push adapter for the tokens registered by the mobile apps ──
+cat > apps/api/src/notifications/adapters/expo.adapter.ts <<'EOF'
 import type { NotificationAdapter, NotificationPayload } from "../types";
-export class FcmAdapter implements NotificationAdapter {
-  private readonly log = new Logger("Notif[fcm]");
-  private readonly messaging: any;
-  constructor() {
-    if (!process.env.FCM_PROJECT_ID || !process.env.FCM_CLIENT_EMAIL || !process.env.FCM_PRIVATE_KEY) return;
-    try {
-      const admin = require("firebase-admin");
-      if (!admin.apps || admin.apps.length === 0) {
-        admin.initializeApp({
-          credential: admin.credential.cert({
-            projectId: process.env.FCM_PROJECT_ID,
-            clientEmail: process.env.FCM_CLIENT_EMAIL,
-            privateKey: process.env.FCM_PRIVATE_KEY.replace(/\\n/g, "\n")
-          })
-        });
-      }
-      this.messaging = admin.messaging();
-    } catch {
-      this.log.warn("FCM env set but firebase-admin not installed");
-    }
-  }
-  get enabled(): boolean { return !!this.messaging; }
+
+export class ExpoPushAdapter implements NotificationAdapter {
+  get enabled(): boolean { return process.env.EXPO_PUSH_ENABLED === "true"; }
+
   async send(token: string, payload: NotificationPayload): Promise<void> {
-    if (!this.messaging) throw new Error("fcm_disabled");
-    await this.messaging.send({
-      token,
-      notification: { title: payload.title, body: payload.body },
-      data: payload.data ?? {}
+    if (!/^(ExpoPushToken|ExponentPushToken)\[[A-Za-z0-9_-]+\]$/.test(token)) {
+      throw new Error("unsupported_push_token");
+    }
+    const accessToken = process.env.EXPO_PUSH_ACCESS_TOKEN;
+    const alarm = payload.data?.type === "alarm" || payload.data?.type === "alarm_escalated";
+    const response = await fetch("https://exp.host/--/api/v2/push/send", {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+      },
+      body: JSON.stringify({
+        to: token,
+        title: payload.title,
+        body: payload.body,
+        data: payload.data ?? {},
+        ...(alarm ? { channelId: "alarms", priority: "high", sound: "default" } : {})
+      })
     });
+    if (!response.ok) throw new Error(`expo_http_${response.status}`);
+    const result = await response.json() as { data?: { status?: string } };
+    if (result.data?.status !== "ok") throw new Error("expo_ticket_rejected");
   }
 }
 EOF
 
-# ── Upgrade NotificationsService to use FCM when available ──
-# This REPLACES the console-only version installed by m05.
+cat > apps/api/src/notifications/adapters/expo.adapter.spec.ts <<'EOF'
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ExpoPushAdapter } from "./expo.adapter";
+
+describe("ExpoPushAdapter", () => {
+  const token = "ExponentPushToken[test-device]";
+  const payload = { title: "Alarm", body: "Respond now", data: { type: "alarm" } };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("sends Expo tokens using the Android alarm channel", async () => {
+    vi.stubEnv("EXPO_PUSH_ACCESS_TOKEN", "test-access-token");
+    const send = vi.fn(async (_url: string, _options: RequestInit) =>
+      Response.json({ data: { status: "ok", id: "test-ticket" } })
+    );
+    vi.stubGlobal("fetch", send);
+    await new ExpoPushAdapter().send(token, payload);
+    const [url, options] = send.mock.calls[0];
+    expect(url).toBe("https://exp.host/--/api/v2/push/send");
+    expect(options.headers).toMatchObject({ Authorization: "Bearer test-access-token" });
+    expect(JSON.parse(options.body as string)).toMatchObject({
+      to: token, data: payload.data, channelId: "alarms", priority: "high"
+    });
+  });
+
+  it("rejects a failed ticket even when Expo returns HTTP 200", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      Response.json({ data: { status: "error", details: { error: "DeviceNotRegistered" } } })
+    ));
+    await expect(new ExpoPushAdapter().send(token, payload)).rejects.toThrow("expo_ticket_rejected");
+  });
+});
+EOF
+
+# This replaces the console-only service installed by m05.
 cat > apps/api/src/notifications/notifications.service.ts <<'EOF'
 import { Injectable, Logger } from "@nestjs/common";
-import { PrismaService } from "../common/prisma/prisma.service";
+import { withTenant } from "../prisma/tenant";
 import { ConsoleNotificationAdapter } from "./adapters/console.adapter";
-import { FcmAdapter } from "./adapters/fcm.adapter";
+import { ExpoPushAdapter } from "./adapters/expo.adapter";
 import type { NotificationPayload } from "./types";
 
 @Injectable()
 export class NotificationsService {
   private readonly log = new Logger(NotificationsService.name);
   private readonly console = new ConsoleNotificationAdapter();
-  private readonly fcm = new FcmAdapter();
-  constructor(private prisma: PrismaService) {}
+  private readonly expo = new ExpoPushAdapter();
 
-  async notifyUser(userId: string, payload: NotificationPayload): Promise<void> {
+  async notifyUser(estateId: string, userId: string, payload: NotificationPayload): Promise<void> {
     try {
-      const devices = await this.prisma.device.findMany({ where: { userId } });
-      if (devices.length === 0 || !this.fcm.enabled) {
-        await this.console.send(userId, payload);
+      if (!this.expo.enabled) {
+        if (process.env.NODE_ENV !== "production") await this.console.send(userId, payload);
         return;
       }
+      const devices = await withTenant(estateId, (tx) => tx.device.findMany({
+        where: { estateId, userId },
+        select: { pushToken: true }
+      }));
       for (const d of devices) {
-        try { await this.fcm.send(d.pushToken, payload); }
-        catch (e) { this.log.debug(`FCM failed for ${userId}: ${(e as Error).message}`); }
+        try { await this.expo.send(d.pushToken, payload); }
+        catch (e) { this.log.warn(`Expo push failed: ${(e as Error).message}`); }
       }
-      if (process.env.NODE_ENV !== "production") await this.console.send(userId, payload);
-    } catch (e) {
-      this.log.error(`notifyUser(${userId}) failed: ${(e as Error).message}`);
+    } catch {
+      this.log.error("Could not load notification devices");
     }
   }
 
-  async notifyMany(userIds: string[], payload: NotificationPayload): Promise<void> {
-    await Promise.all(userIds.map((id) => this.notifyUser(id, payload)));
+  async notifyMany(estateId: string, userIds: string[], payload: NotificationPayload): Promise<void> {
+    await Promise.all(userIds.map((id) => this.notifyUser(estateId, id, payload)));
   }
 }
 EOF
@@ -207,9 +241,8 @@ EOF
 cat > apps/api/src/notifications/notifications.module.ts <<'EOF'
 import { Global, Module } from "@nestjs/common";
 import { NotificationsService } from "./notifications.service";
-import { PrismaService } from "../common/prisma/prisma.service";
 @Global()
-@Module({ providers: [NotificationsService, PrismaService], exports: [NotificationsService] })
+@Module({ providers: [NotificationsService], exports: [NotificationsService] })
 export class NotificationsModule {}
 EOF
 
@@ -520,11 +553,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 
 async function makePass(name = "Guest") {
@@ -547,7 +577,7 @@ describe("M6 / Upload presign", () => {
 
 describe("M6 / Devices", () => {
   it("registers + lists", async () => {
-    const token = "fcm-" + Math.random().toString(36).slice(2);
+    const token = "ExpoPushToken[test-device-" + Math.random().toString(36).slice(2) + "]";
     const d = await request(app.getHttpServer()).post("/api/v1/me/devices")
       .set("Authorization", `Bearer ${residentToken}`)
       .send({ pushToken: token, platform: "android", appVersion: "1.0.0" }).expect(201);
