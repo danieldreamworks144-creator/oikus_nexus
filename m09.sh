@@ -66,7 +66,7 @@ export class NoticesService {
 
     if (notice.priority === "EMERGENCY") {
       const targets = await this.recipients(estateId, audience);
-      this.notify.notifyMany(targets.map((t) => t.id), {
+      this.notify.notifyMany(estateId, targets.map((t) => t.id), {
         title: "🚨 " + notice.title, body: notice.body.slice(0, 120),
         data: { type: "emergency_notice", noticeId: notice.id }
       }).catch(() => {});
@@ -385,11 +385,12 @@ import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 import { SuperController } from "./super.controller";
 import { SuperService } from "./super.service";
+import { PrismaService } from "../common/prisma/prisma.service";
 import { VisitsModule } from "../visits/visits.module";
 @Module({
   imports: [JwtModule.register({}), VisitsModule],
   controllers: [SuperController],
-  providers: [SuperService]
+  providers: [SuperService, PrismaService]
 })
 export class SuperModule {}
 EOF
@@ -518,11 +519,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 
 describe("M9 / Notices", () => {
