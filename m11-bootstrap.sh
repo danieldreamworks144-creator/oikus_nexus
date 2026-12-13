@@ -43,7 +43,6 @@ cat > apps/mobile-guard/package.json <<'EOF'
     "expo": "~51.0.0",
     "expo-status-bar": "~1.12.1",
     "expo-camera": "~15.0.16",
-    "expo-barcode-scanner": "~13.0.7",
     "expo-secure-store": "~13.0.2",
     "expo-sqlite": "~14.0.6",
     "expo-network": "~6.0.1",
@@ -3705,7 +3704,7 @@ import { StatusBar } from "expo-status-bar";
 import { getToken, setTokens } from "./src/api";
 import { initDb } from "./src/db";
 import LoginScreen from "./src/screens/LoginScreen";
-import HomeScreen from "./src/screens/HomeScreen";
+import HomeScreen from "./src/screcens/HomeScreen";
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
