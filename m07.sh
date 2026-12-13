@@ -147,7 +147,7 @@ export class AlarmsService {
       body: user.name + " triggered a " + alarm.type.toLowerCase() + " alarm at " + unit.displayName,
       data: { type: "alarm", alarmId: alarm.id, alarmType: alarm.type }
     };
-    Promise.all(recipients.userIds.map((id) => this.notify.notifyUser(id, push))).catch(() => {});
+    Promise.all(recipients.userIds.map((id) => this.notify.notifyUser(estateId, id, push))).catch(() => {});
 
     if (process.env.ALARM_SMS_FALLBACK === "true") {
       const smsBody = "OikusNexus " + alarm.type + " alarm at " + unit.displayName + ". Respond in the app.";
@@ -490,7 +490,7 @@ export class AlarmsEscalationSweeper implements OnModuleInit, OnModuleDestroy {
 
     for (const t of targets) {
       this.gateway.emitToUser(t.id, "alarm:escalated", payload);
-      this.notify.notifyUser(t.id, push).catch(() => {});
+      this.notify.notifyUser(estate.id, t.id, push).catch(() => {});
       if (process.env.ALARM_SMS_FALLBACK === "true") {
         this.sms.send(t.phoneE164, "OikusNexus: alarm unacknowledged. Respond now.").catch(() => {});
       }
@@ -505,13 +505,14 @@ import { Module } from "@nestjs/common";
 import { AlarmsController } from "./alarms.controller";
 import { AlarmsService } from "./alarms.service";
 import { AlarmsEscalationSweeper } from "./alarms-escalation.sweeper";
+import { PrismaService } from "../common/prisma/prisma.service";
 import { VisitsModule } from "../visits/visits.module";
 import { SmsModule } from "../auth/sms/sms.module";
 
 @Module({
   imports: [VisitsModule, SmsModule],
   controllers: [AlarmsController],
-  providers: [AlarmsService, AlarmsEscalationSweeper],
+  providers: [AlarmsService, AlarmsEscalationSweeper, PrismaService],
   exports: [AlarmsEscalationSweeper]
 })
 export class AlarmsModule {}
@@ -622,11 +623,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 
 function connectSocket(token: string): Promise<Socket> {
@@ -775,7 +773,7 @@ describe("M7 / Escalation", () => {
   it("fires once, writes audit in same transaction", async () => {
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-      const est = await tx.estate.findUnique({ where: { id: estateId } });
+      const est = await tx.estate.findUniqueOrThrow({ where: { id: estateId } });
       await tx.estate.update({
         where: { id: estateId },
         data: { settings: { ...(est.settings as any), escalationSeconds: 1 } }
@@ -815,7 +813,7 @@ describe("M7 / Escalation", () => {
 
       await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-        const est = await tx.estate.findUnique({ where: { id: estateId } });
+        const est = await tx.estate.findUniqueOrThrow({ where: { id: estateId } });
         await tx.estate.update({
           where: { id: estateId },
           data: { settings: { ...(est.settings as any), escalationSeconds: 60 } }
