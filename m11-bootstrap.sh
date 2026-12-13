@@ -427,14 +427,6 @@ Notifications.setNotificationHandler({
 export async function registerForPush(): Promise<string | null> {
   try {
     if (!Device.isDevice) return null;
-    const { status: existing } = await Notifications.getPermissionsAsync();
-    let final = existing;
-    if (existing !== "granted") {
-      const { status } = await Notifications.requestPermissionsAsync();
-      final = status;
-    }
-    if (final !== "granted") return null;
-
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync("alarms", {
         name: "Alarms",
@@ -444,6 +436,14 @@ export async function registerForPush(): Promise<string | null> {
         sound: "default"
       });
     }
+
+    const { status: existing } = await Notifications.getPermissionsAsync();
+    let final = existing;
+    if (existing !== "granted") {
+      const { status } = await Notifications.requestPermissionsAsync();
+      final = status;
+    }
+    if (final !== "granted") return null;
 
     const projectId =
       Constants.expoConfig?.extra?.eas?.projectId ??
@@ -746,8 +746,8 @@ EOF
 
 # ── ScanScreen (from previous polish) ──
 cat > apps/mobile-guard/src/screens/ScanScreen.tsx <<'EOF'
-import { useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from "react-native";
+import { useRef, useState } from "react";
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { api } from "../api";
 
@@ -757,23 +757,62 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
   const [code, setCode] = useState("");
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const [scanned, setScanned] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
+  const [error, setError] = useState("");
+  const [checkIn, setCheckIn] = useState<"saved" | "inside" | "left" | null>(null);
+  const activeRequest = useRef(false);
+  const scanLocked = useRef(false);
 
   async function submit(payload: { qrPayload?: string; code?: string }) {
+    if (activeRequest.current) return;
+    activeRequest.current = true;
+    setError("");
     setBusy(true);
     try {
       const res = await api<any>("/passes/verify", {
         method: "POST", body: JSON.stringify(payload)
       });
       setResult(res);
-    } catch (e) { Alert.alert("Error", (e as Error).message); }
-    setBusy(false);
+    } catch (e) {
+      setError(`Could not verify pass: ${(e as Error).message}`);
+    } finally {
+      activeRequest.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function confirmCheckIn() {
+    if (!result?.valid || !result.pass?.id || checkIn || activeRequest.current) return;
+    activeRequest.current = true;
+    setError("");
+    setBusy(true);
+    try {
+      const res = await api<{ alreadyCheckedIn?: boolean; visit?: { checkOutAt?: string } }>("/visits/checkin", {
+        method: "POST", body: JSON.stringify({ passId: result.pass.id })
+      });
+      setCheckIn(!res.alreadyCheckedIn ? "saved" : res.visit?.checkOutAt ? "left" : "inside");
+    } catch (e) {
+      setError(`Check-in not confirmed: ${(e as Error).message}`);
+    } finally {
+      activeRequest.current = false;
+      setBusy(false);
+    }
+  }
+
+  function reset() {
+    setResult(null);
+    setCheckIn(null);
+    setCode("");
+    setError("");
+    scanLocked.current = false;
+    setScanPaused(false);
   }
 
   function onQrScanned(data: string) {
-    if (scanned) return;
-    setScanned(true);
-    submit({ qrPayload: data });
+    if (scanLocked.current || activeRequest.current) return;
+    scanLocked.current = true;
+    setScanPaused(true);
+    void submit({ qrPayload: data });
   }
 
   if (permission && !permission.granted && !manual) {
@@ -790,14 +829,18 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
     );
   }
 
-  if (manual || result) {
+  if (manual || result || (scanPaused && error)) {
     return (
       <View style={s.c}>
         <TouchableOpacity onPress={onBack} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
+        {!!error && <Text accessibilityRole="alert" style={s.resSub}>{error}</Text>}
         {result ? (
           <>
-            <View style={[s.res, { backgroundColor: result.valid ? "#16A34A" : "#DC2626" }]}>
-              <Text style={s.resT}>{result.valid ? "VALID" : (result.reason ?? "INVALID").toUpperCase()}</Text>
+            <View style={[s.res, { backgroundColor: result.valid && checkIn !== "left" ? "#16A34A" : "#DC2626" }]}>
+              <Text style={s.resT}>{checkIn === "left" ? "VISITOR ALREADY LEFT" :
+                checkIn === "inside" ? "ALREADY CHECKED IN" :
+                checkIn === "saved" ? "CHECK-IN SAVED" :
+                result.valid ? "PASS VERIFIED" : (result.reason ?? "INVALID").toUpperCase()}</Text>
               {result.valid && (
                 <>
                   <Text style={s.resSub}>{result.pass.guestName}</Text>
@@ -805,10 +848,19 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
                 </>
               )}
             </View>
-            <TouchableOpacity style={s.b} onPress={() => { setResult(null); setScanned(false); }}>
-              <Text style={s.bt}>Scan again</Text>
+            {result.valid && !checkIn && (
+              <TouchableOpacity style={s.b} disabled={busy} onPress={confirmCheckIn}>
+                <Text style={s.bt}>{busy ? "Checking in…" : "Check in visitor"}</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={s.secondary} disabled={busy} onPress={reset}>
+              <Text style={s.bt}>{manual ? "Enter another code" : "Scan again"}</Text>
             </TouchableOpacity>
           </>
+        ) : !manual ? (
+          <TouchableOpacity style={s.b} onPress={reset}>
+            <Text style={s.bt}>Scan again</Text>
+          </TouchableOpacity>
         ) : (
           <>
             <Text style={s.t}>Enter code</Text>
@@ -829,14 +881,14 @@ export default function ScanScreen({ onBack }: { onBack: () => void }) {
         style={{ flex: 1 }}
         facing="back"
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-        onBarcodeScanned={scanned ? undefined : (r) => onQrScanned(r.data)}
+        onBarcodeScanned={scanPaused ? undefined : (r) => onQrScanned(r.data)}
       />
       <View style={s.overlay}>
         <TouchableOpacity onPress={onBack} style={s.overlayBack}>
           <Text style={s.overlayBackT}>← Back</Text>
         </TouchableOpacity>
         <Text style={s.overlayHint}>Point at the guest's QR code</Text>
-        <TouchableOpacity onPress={() => setManual(true)} style={s.overlayManual}>
+        <TouchableOpacity onPress={() => setManual(true)} disabled={busy} style={s.overlayManual}>
           <Text style={s.overlayManualT}>Type code instead</Text>
         </TouchableOpacity>
         {busy && <ActivityIndicator color="#F5A623" style={{ marginTop: 20 }} />}
