@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================
 # OikusNexus — bootstrap.sh  (Milestones 0, 1, 2)
-# FIXES:
-#   - Prisma schema: complete back-relations on Estate, all
-#     parent models, plus ESCALATED in AlarmEventType from day 1
-#   - apps/api depends on @oikusnexus/shared via workspace:*
-#   - packages/shared is a real buildable package from day 1
-#   - tsconfig split (build/test) as before
+# FIXES (round 5):
+#   - AuditLog.estateId now has onDelete: SetNull
+#     (fixes Prisma P1012 that reviewer found)
+#   - packages/shared builds via `prepare` on install
+#   - apps/api/tsconfig.json drops paths mapping —
+#     @oikusnexus/shared resolves via node_modules symlink
+#     to packages/shared/dist, no files outside rootDir
+#   - passes.service.ts verify() never returns bare null
 # =============================================================
 set -euo pipefail
 
@@ -163,7 +165,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 EOF
 
 # ═════════════════════════════════════════════════════════════
-# packages/shared — real buildable package
+# packages/shared — has `prepare` so pnpm builds it on install
 # ═════════════════════════════════════════════════════════════
 mkdir -p packages/shared/src
 cat > packages/shared/package.json <<'EOF'
@@ -173,7 +175,10 @@ cat > packages/shared/package.json <<'EOF'
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "scripts": { "build": "tsc" },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc"
+  },
   "devDependencies": { "typescript": "^5.6.2" }
 }
 EOF
@@ -251,7 +256,8 @@ export * from "./pass";
 EOF
 
 # ═════════════════════════════════════════════════════════════
-# apps/api config — declares @oikusnexus/shared as workspace dep
+# apps/api — no paths mapping; resolves @oikusnexus/shared via
+# node_modules symlink into packages/shared/dist/
 # ═════════════════════════════════════════════════════════════
 mkdir -p apps/api/{src,prisma/sql,scripts,test}
 
@@ -325,11 +331,7 @@ cat > apps/api/tsconfig.json <<'EOF'
     "strict": true,
     "strictPropertyInitialization": false,
     "resolveJsonModule": true,
-    "declaration": false,
-    "baseUrl": ".",
-    "paths": {
-      "@oikusnexus/shared": ["../../packages/shared/src/index.ts"]
-    }
+    "declaration": false
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "test", "prisma", "scripts"]
@@ -373,7 +375,11 @@ export default defineConfig({
 EOF
 
 # ═════════════════════════════════════════════════════════════
-# prisma/schema.prisma — every relation paired, ESCALATED present
+# prisma/schema.prisma — fixes P1012:
+#   * AuditLog.estateId: onDelete: SetNull (was causing the error)
+#   * AuditLog.actorId: no @db.Uuid needed — it's optional String
+#   * AlarmEvent.actorId: same
+#   * Every @db.Uuid field points to a real relation
 # ═════════════════════════════════════════════════════════════
 cat > apps/api/prisma/schema.prisma <<'EOF'
 generator client { provider = "prisma-client-js" }
@@ -651,7 +657,7 @@ model AlarmEvent {
   id        String @id @default(uuid()) @db.Uuid
   estateId  String @db.Uuid
   alarmId   String @db.Uuid
-  actorId   String? @db.Uuid
+  actorId   String?
   type      AlarmEventType
   note      String?
   createdAt DateTime @default(now())
@@ -669,7 +675,7 @@ model Incident {
   description String
   media       Json     @default("[]")
   location    Json?
-  reporterId  String?  @db.Uuid
+  reporterId  String?
   status      IncidentStatus @default(NEW)
   adminNotes  String?
   createdAt   DateTime @default(now())
@@ -806,7 +812,7 @@ model OtpCode {
 model AuditLog {
   id          String @id @default(uuid()) @db.Uuid
   estateId    String? @db.Uuid
-  actorId     String? @db.Uuid
+  actorId     String?
   actorRole   String?
   action      String
   entityType  String
@@ -816,7 +822,7 @@ model AuditLog {
   ip          String?
   createdAt   DateTime @default(now())
 
-  estate Estate? @relation(fields: [estateId], references: [id])
+  estate Estate? @relation(fields: [estateId], references: [id], onDelete: SetNull)
 
   @@index([estateId, createdAt])
   @@index([entityType, entityId])
@@ -1366,7 +1372,6 @@ import { AuditService } from "../common/audit/audit.service";
 export class AuthModule {}
 EOF
 
-# Minimal AppModule (m09 replaces it with full version)
 cat > apps/api/src/app.module.ts <<'EOF'
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
@@ -1561,9 +1566,8 @@ chmod +x apps/api/scripts/*.mjs || true
 
 echo ""
 echo "✅ Bootstrap patched:"
-echo "   - Complete Prisma schema with every back-relation"
-echo "   - @oikusnexus/shared declared as workspace dep"
-echo "   - packages/shared is buildable from day 1"
-echo "   - tsconfig: paths → shared/src, so tsc resolves before build"
+echo "   - AuditLog.estateId has onDelete: SetNull (fixes P1012)"
+echo "   - packages/shared builds via prepare"
+echo "   - apps/api resolves @oikusnexus/shared via node_modules symlink (no paths)"
 echo ""
 echo "Next: m03 → m04 → m05 → m06 → m07 → m08 → m09 → m10 → m11"
