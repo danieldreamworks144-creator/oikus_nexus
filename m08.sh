@@ -112,7 +112,7 @@ export class IncidentsService {
       unitId, anonymous, createdAt: incident.createdAt.toISOString()
     };
     for (const sid of staffIds) this.gateway.emitToUser(sid, "incident:created", payload);
-    this.notify.notifyMany(staffIds, {
+    this.notify.notifyMany(estateId, staffIds, {
       title: "New " + String(incident.category).replace(/_/g, " ").toLowerCase() + " incident",
       body: anonymous ? "Anonymous report"
                        : (user?.name ?? "Someone") + " reported: " + incident.description.slice(0, 80),
@@ -224,7 +224,7 @@ export class IncidentsService {
         select: { id: true }
       })
     );
-    this.notify.notifyMany(residents.map((r) => r.id), {
+    this.notify.notifyMany(estateId, residents.map((r) => r.id), {
       title: "📢 " + title, body: body.slice(0, 120),
       data: { type: "community_alert", incidentId, noticeId: notice.id }
     }).catch(() => {});
@@ -382,11 +382,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
-    await tx.estate.deleteMany({ where: { id: estateId } });
-  });
-  await app.close();
+  // The disposable database keeps fixture audit records intact.
+  await app?.close();
 });
 
 function connectSocket(token: string): Promise<Socket> {
