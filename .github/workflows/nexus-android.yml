@@ -39,7 +39,7 @@ jobs:
           for milestone in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh; do bash "../$milestone"; done
           bash ../m13-m18-nexus-staging.sh .
           bash ../m19-emergency-services.sh .
-          bash ../m20-guard-position.sh .
+          bash ../.github/workflows/m20-guard-position.sh .
       - name: Configure Android app and install dependencies
         working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
         run: |
