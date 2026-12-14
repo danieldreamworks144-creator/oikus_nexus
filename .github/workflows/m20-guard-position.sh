@@ -90,3 +90,115 @@ bash "$scratch/apply.sh" "$target"
 mkdir -p "$target/docs/guard-position"
 cp -R "$scratch/README.md" "$target/docs/guard-position/"
 printf '%s\n' 'Guard positioning applied. See docs/guard-position/README.md for staging.'
+
+# M22: Guard PIN setup and sign-in
+node - "$target" <<'PIN22'
+const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
+const patch={
+  "api/src/auth/auth.service.ts": [
+    "f9f098eaf9c3aac675b7bc25407816c8bf4ea89f1f9c3af5a89746e886655d59",
+    [
+      [
+        0,
+        0,
+        "import { withTenant } from \"../prisma/tenant\";\nimport { randomInt } from \"node:crypto\";\nimport type { AuthUser } from \"./types\";\n"
+      ],
+      [
+        66,
+        0,
+        "  private async guardLimit(phone: string, ip: string, scope: string) {\n    const key = scope + \":\" + createHash(\"sha256\").update(phone).digest(\"hex\");\n    if (await this.redis.countWithinWindow(scope+\":ip:\"+createHash(\"sha256\").update(ip).digest(\"hex\"),900)>120 ||\n        await this.redis.countWithinWindow(key,900)>5)\n      throw new HttpException(\"Too many attempts. Wait 15 minutes.\",429);\n    return key;\n  }\n  async inviteGuard(actor: AuthUser & {impersonatedBy?:string|null}, phone: string, ip: string) {\n    if (!actor.estateId || actor.role!==\"ESTATE_ADMIN\" || actor.impersonatedBy) throw new ForbiddenException();\n    const estateId=actor.estateId;\n    await this.guardLimit(phone,ip,\"guardInvite\");\n    const code=String(randomInt(1000000000,10000000000));\n    const marker=\"setup:\"+ (Date.now()+600000) +\":\"+await bcrypt.hash(code,10);\n    const name=await withTenant(estateId,async tx=>{\n      const admin=await tx.user.findFirst({where:{id:actor.userId,estateId,role:\"ESTATE_ADMIN\",status:\"ACTIVE\",deletedAt:null}});\n      if(!admin) throw new ForbiddenException();\n      const where={estateId,phoneE164:phone,role:\"GUARD\" as const,status:\"ACTIVE\" as const,deletedAt:null};\n      const u=await tx.user.findFirst({where});\n      if(!u || (u.pinHash && !u.pinHash.startsWith(\"setup:\"))) throw new NotFoundException(\"No active guard awaiting first PIN at this number.\");\n      const result=await tx.user.updateMany({where:{...where,id:u.id,pinHash:u.pinHash},data:{pinHash:marker}});\n      if(result.count!==1) throw new ForbiddenException();\n      await tx.auditLog.create({data:{estateId,actorId:actor.userId,actorRole:actor.role,action:\"GUARD_SETUP_ISSUED\",entityType:\"User\",entityId:u.id,ip}});\n      return u.name;\n    });\n    return {code,name};\n  }\n  private async activeGuard(phone:string) {\n    return this.prisma.$transaction(async tx=>{\n      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;\n      const rows=await tx.user.findMany({where:{phoneE164:phone,deletedAt:null,status:\"ACTIVE\",role:{in:[\"GUARD\",\"SUPERVISOR\"]}},take:2});\n      return rows.length===1 ? rows[0] : undefined;\n    });\n  }\n  async activateGuard(phone:string,code:string,pin:string,ip:string){\n    await this.guardLimit(phone,ip,\"guardActivate\");\n    const u=await this.activeGuard(phone);\n    const fail=new UnauthorizedException(\"Check the phone and setup code, or request a new code.\");\n    if(!u?.estateId || u.role!==\"GUARD\" || !u.pinHash?.startsWith(\"setup:\"))throw fail;\n    const [,expiry,hash]=u.pinHash.split(\":\");\n    if(!(Number(expiry)>Date.now()) || !await bcrypt.compare(code,hash))throw fail;\n    const pinHash=await bcrypt.hash(pin,12),estateId=u.estateId;\n    await withTenant(estateId,async tx=>{\n      if(Number(expiry)<=Date.now())throw fail;\n      const result=await tx.user.updateMany({where:{id:u.id,estateId,phoneE164:phone,role:\"GUARD\",deletedAt:null,status:\"ACTIVE\",pinHash:u.pinHash},data:{pinHash}});\n      if(result.count!==1)throw fail;\n      await tx.auditLog.create({data:{estateId,actorId:u.id,actorRole:u.role,action:\"GUARD_PIN_SET\",entityType:\"User\",entityId:u.id,ip}});\n    });\n    return {ok:true};\n  }\n"
+      ],
+      [
+        67,
+        8,
+        "    const key=await this.guardLimit(phone,ip,\"guardSignIn\");\n    const user=await this.activeGuard(phone);\n    if(!user?.estateId || !user.pinHash || user.pinHash.startsWith(\"setup:\") || !await bcrypt.compare(pin,user.pinHash))\n      throw new UnauthorizedException(\"Invalid phone or PIN.\");\n    await this.redis.del(key);\n"
+      ]
+    ]
+  ],
+  "api/src/auth/auth.controller.ts": [
+    "528cea34aedcf0fa2c8f1de63e252bf9b474d1b03d4fd7d2924dcb31a4b22c05",
+    [
+      [
+        0,
+        0,
+        "import { Header } from \"@nestjs/common\";\nimport { ActivateGuardDto } from \"./dto/guard-pin.dto\";\n"
+      ],
+      [
+        35,
+        0,
+        "\n  @Roles(\"ESTATE_ADMIN\") @Post(\"guard/pin/invite\") @HttpCode(200) @Header(\"Cache-Control\",\"no-store\")\n  invite(@CurrentUser() actor: AuthUser,@Body() dto:OtpRequestDto,@Req() req:Request){\n    return this.auth.inviteGuard(actor,dto.phone,req.ip??\"\");\n  }\n  @Public() @Post(\"guard/pin/activate\") @HttpCode(200)\n  activate(@Body() dto:ActivateGuardDto,@Req() req:Request){\n    return this.auth.activateGuard(dto.phone,dto.code,dto.pin,req.ip??\"\");\n  }\n"
+      ]
+    ]
+  ],
+  "api/src/auth/dto/guard-pin.dto.ts": [
+    "9f2bc00b79e2575efce1e990afebaa13397fe7b2451722e0c4b1dd0447e97808",
+    [
+      [
+        6,
+        0,
+        "\nexport class ActivateGuardDto {\n @IsString() @Matches(/^\\+[1-9]\\d{7,14}$/) phone!:string;\n @IsString() @Matches(/^\\d{10}$/) code!:string;\n @IsString() @Matches(/^\\d{6}$/) pin!:string;\n}\n"
+      ]
+    ]
+  ],
+  "admin/app/onboarding/page.tsx": [
+    "eedf828321b255abefa4267f01019f674389041c80dc7b35d0126dc13e9c2f89",
+    [
+      [
+        134,
+        1,
+        "          <p className=\"text-sm text-gray-600 mb-3\">Add a guard once, then use step 3 for first sign-in.</p>\n"
+      ],
+      [
+        155,
+        0,
+        "        <GuardSetup />\n"
+      ],
+      [
+        159,
+        0,
+        "\nfunction GuardSetup(){\n const [phone,setPhone]=useState(\"\"),[busy,wait]=useState(false),[error,show]=useState(\"\");\n const [invite,set]=useState<{name:string;code:string}>();\n useEffect(()=>{\n   if(!invite)return;\n   const timer=setTimeout(()=>set(undefined),600000);\n   return ()=>clearTimeout(timer);\n },[invite]);\n return <section className=\"bg-white border rounded-lg p-6 space-y-3\">\n <h2 className=\"text-xl font-semibold text-navy\">3. Set up Guard PIN</h2>\n <p>For an existing guard without a PIN. Verify their identity in person before sharing the setup code. A new code replaces the previous one.</p>\n <form className=\"flex flex-wrap gap-2\" onSubmit={async e=>{\n   e.preventDefault();if(busy)return;\n   wait(true);show(\"\");set(undefined);\n   try{set(await api<{name:string;code:string}>(\"/auth/guard/pin/invite\",{method:\"POST\",body:JSON.stringify({phone:phone.replace(/[\\s()-]/g,\"\")})}))}\n   catch(err){show(errorMessage(err))}finally{wait(false)}\n }}>\n <input className=\"border rounded p-2\" aria-label=\"Registered guard phone\" placeholder=\"+234...\" type=\"tel\" required disabled={busy} value={phone} onChange={e=>{setPhone(e.target.value);set(undefined)}}/>\n <button disabled={busy} className=\"bg-amber rounded p-2\">{busy?\"Creating\u2026\":\"Create setup code\"}</button></form>\n {error&&<p role=\"alert\">{error}</p>}\n {invite&&<div className=\"bg-slate-100 p-4 rounded\"><p>{invite.name} \u00b7 {phone}</p>\n <strong className=\"text-2xl tracking-widest\">{invite.code}</strong>\n <p>Valid once for 10 minutes. In Guard, tap First time? Set my PIN.</p>\n <button className=\"underline\" onClick={()=>set(undefined)}>Hide code</button></div>}\n </section>\n}\n"
+      ]
+    ]
+  ],
+  "mobile-guard/src/screens/LoginScreen.tsx": [
+    "5a3a016e5c95be09fadd4627af4d152c71027d693e96a844f48eb18adc170be9",
+    [
+      [
+        1,
+        1,
+        "import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet, Alert } from \"react-native\";\n"
+      ],
+      [
+        11,
+        0,
+        "  const [mode,change]=useState<\"login\"|\"setup\"|\"sms\">(\"login\");\n  const [pin,setPin]=useState(\"\"),[confirm,repeat]=useState(\"\");\n  function switchMode(next:typeof mode){\n    setPin(\"\");repeat(\"\");setCode(\"\");setStage(\"phone\");change(next);\n  }\n  async function submit(){\n    if(loading)return;\n    if(!/^\\+[1-9]\\d{7,14}$/.test(phone))return Alert.alert(\"Use the registered number starting with +234, without the first 0.\");\n    if(mode===\"setup\" && (!/^\\d{10}$/.test(code)||!/^\\d{6}$/.test(pin)||confirm!==pin))\n      return Alert.alert(\"Enter the 10-digit setup code and the same six-digit PIN twice.\");\n    if(mode===\"login\"&&!/^\\d{4,6}$/.test(pin))return Alert.alert(\"Enter your PIN.\");\n    setLoading(true);\n    try{\n      if(mode===\"setup\"){\n        await api(\"/auth/guard/pin/activate\",{method:\"POST\",body:JSON.stringify({phone,code,pin})});\n        switchMode(\"login\");Alert.alert(\"PIN saved\",\"Sign in with your new PIN.\");return;\n      }\n      const res=await api<{accessToken:string;refreshToken:string}>(\"/auth/guard/pin/verify\",{method:\"POST\",body:JSON.stringify({phone,pin})});\n      await setTokens(res.accessToken,res.refreshToken);\n      setPin(\"\");registerForPush().catch(()=>{});onLoggedIn();\n    }catch(e){Alert.alert(\"Guard access\",(e as Error).message)}\n    finally{setLoading(false)}\n  }\n"
+      ],
+      [
+        33,
+        1,
+        "    <ScrollView keyboardShouldPersistTaps=\"handled\" style={{backgroundColor:\"#0F2A44\"}} contentContainerStyle={[s.c,{flex:0,flexGrow:1}]}>\n"
+      ],
+      [
+        35,
+        1,
+        "      {mode!==\"sms\"?<>\n      <Text style={{color:\"white\",marginBottom:12}}>{mode===\"setup\"?\"Get a setup code from your estate admin. Choose a private PIN.\":\"Sign in with your registered number and PIN.\"}</Text>\n      <TextInput style={s.i} placeholder=\"+234...\" placeholderTextColor=\"#666\" keyboardType=\"phone-pad\" value={phone} onChangeText={v=>setPhone(v.replace(/[\\s()-]/g,\"\"))}/>\n      {mode===\"setup\"&&<TextInput style={s.i} placeholder=\"10-digit setup code\" placeholderTextColor=\"#666\" secureTextEntry keyboardType=\"number-pad\" maxLength={10} value={code} onChangeText={setCode}/>}\n      <TextInput style={s.i} placeholder={mode===\"setup\"?\"New 6-digit PIN\":\"PIN\"} placeholderTextColor=\"#666\" secureTextEntry keyboardType=\"number-pad\" maxLength={6} value={pin} onChangeText={setPin}/>\n      {mode===\"setup\"&&<TextInput style={s.i} placeholder=\"Confirm PIN\" placeholderTextColor=\"#666\" secureTextEntry keyboardType=\"number-pad\" maxLength={6} value={confirm} onChangeText={repeat}/>}\n      <TouchableOpacity style={s.b} disabled={loading} onPress={submit}><Text style={s.bt}>{loading?\"\u2026\":mode===\"setup\"?\"Save PIN\":\"Sign in\"}</Text></TouchableOpacity>\n      </>:stage === \"phone\" ? (\n"
+      ],
+      [
+        52,
+        1,
+        "    <TouchableOpacity disabled={loading} onPress={()=>switchMode(mode===\"login\"?\"setup\":\"login\")}><Text style={{color:\"white\",paddingVertical:18}}>{mode===\"login\"?\"First time? Set my PIN\":\"Back to PIN sign-in\"}</Text></TouchableOpacity>\n    {mode===\"login\"&&<TouchableOpacity disabled={loading} onPress={()=>switchMode(\"sms\")}><Text style={{color:\"white\"}}>Use SMS if enabled</Text></TouchableOpacity>}\n    </ScrollView>\n"
+      ]
+    ]
+  ]
+};
+for (const [file,[expected,changes]] of Object.entries(patch)){
+ const path=root+file;
+ if(file.startsWith('mobile-guard/')&&!fs.existsSync(path))continue;
+ const old=fs.readFileSync(path,'utf8');
+ if(crypto.createHash('sha256').update(old).digest('hex')!==expected)throw Error('Unexpected base version: '+file);
+ const lines=old.match(/[^\n]*\n|[^\n]+$/g);
+ for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
+ fs.writeFileSync(path,lines.join(''));
+}
+console.log('M22 Guard PIN installed');
+PIN22
