@@ -17,7 +17,7 @@ jobs:
       matrix:
         app: [guard, resident]
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       EXPO_PUBLIC_API_URL: ${{ inputs.api_url || 'https://oikus-nexus-api.onrender.com/api/v1' }}
       CI: '1'
@@ -39,13 +39,15 @@ jobs:
           for milestone in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh; do bash "../$milestone"; done
           bash ../m13-m18-nexus-staging.sh .
           bash ../m19-emergency-services.sh .
-      - name: Generate Android project
+      - name: Configure Android app and install dependencies
         working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
         run: |
           node -e 'const a=require("./app.json"); a.expo.android.package="com.oikusnexus.${{ matrix.app }}"; require("fs").writeFileSync("app.json", JSON.stringify(a,null,2));'
           npm install --no-audit --no-fund
-          npx expo prebuild --npm --platform android --no-install
-      - name: Build arm64 pilot APK
+      - name: Generate Android project
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
+        run: npx expo prebuild --platform android --no-install
+      - name: Prepare Android build tools
         working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
         shell: bash
         run: |
@@ -59,7 +61,12 @@ jobs:
               }
           }
           GRADLE
-          bash ./gradlew --no-daemon --max-workers=2 -I "$RUNNER_TEMP/guard-ndk.init.gradle" -PreactNativeArchitectures=arm64-v8a :app:assembleRelease
+      - name: Compile Android APK
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        run: bash ./gradlew --stacktrace --no-daemon --max-workers=2 -I "$RUNNER_TEMP/guard-ndk.init.gradle" -PreactNativeArchitectures=arm64-v8a :app:assembleRelease
+      - name: Verify APK signature
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        run: |
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
