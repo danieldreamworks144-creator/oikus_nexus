@@ -1,4 +1,4 @@
-a#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Nexus Command estate viewer. Apply after other enabled overlays.
 set -euo pipefail
 target=${1:-.}
