@@ -202,3 +202,190 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 }
 console.log('M22 Guard PIN installed');
 PIN22
+
+# M32: Resident access and visitor sharing setup and sign-in
+node - "$target" <<'RES32'
+const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
+const patch={
+  "api/src/auth/auth.service.ts": [
+    "46d036a89ed1ea6614995234b52a1496a862e926975898ebf7395c9bb9d9dade",
+    [
+      [
+        69,
+        1,
+        "  private async limitAttempts(phone: string, ip: string, scope: string) {\n"
+      ],
+      [
+        79,
+        1,
+        "    await this.limitAttempts(phone,ip,\"guardInvite\");\n"
+      ],
+      [
+        103,
+        1,
+        "    await this.limitAttempts(phone,ip,\"guardActivate\");\n"
+      ],
+      [
+        119,
+        1,
+        "    const key=await this.limitAttempts(phone,ip,\"guardSignIn\");\n"
+      ],
+      [
+        126,
+        0,
+        "    return { ...tokens, user: sanitize(user) };\n  }\n  async inviteResident(actor: AuthUser & {impersonatedBy?:string|null}, phone: string, ip: string) {\n    if (!actor.estateId || actor.role!==\"ESTATE_ADMIN\" || actor.impersonatedBy) throw new ForbiddenException();\n    const estateId=actor.estateId;\n    await this.limitAttempts(phone,ip,\"residentInvite\");\n    const code=String(randomInt(1000000000,10000000000));\n    const marker=\"setup:\"+ (Date.now()+600000) +\":\"+await bcrypt.hash(code,10);\n    const name=await withTenant(estateId,async tx=>{\n      const admin=await tx.user.findFirst({where:{id:actor.userId,estateId,role:\"ESTATE_ADMIN\",status:\"ACTIVE\",deletedAt:null}});\n      if(!admin) throw new ForbiddenException();\n      const where={estateId,phoneE164:phone,role:{in:[\"RESIDENT\" as const,\"HOUSEHOLD_MEMBER\" as const]},status:\"ACTIVE\" as const,deletedAt:null};\n      const u=await tx.user.findFirst({where});\n      if(!u || (u.passwordHash && !u.passwordHash.startsWith(\"setup:\"))) throw new NotFoundException(\"No active resident awaiting first PASSWORD at this number.\");\n      const result=await tx.user.updateMany({where:{...where,id:u.id,passwordHash:u.passwordHash},data:{passwordHash:marker}});\n      if(result.count!==1) throw new ForbiddenException();\n      await tx.auditLog.create({data:{estateId,actorId:actor.userId,actorRole:actor.role,action:\"RESIDENT_SETUP_ISSUED\",entityType:\"User\",entityId:u.id,ip}});\n      return u.name;\n    });\n    return {code,name};\n  }\n  private async activeResident(phone:string) {\n    return this.prisma.$transaction(async tx=>{\n      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;\n      const rows=await tx.user.findMany({where:{phoneE164:phone,deletedAt:null,status:\"ACTIVE\",role:{in:[\"RESIDENT\",\"HOUSEHOLD_MEMBER\"]}},take:2});\n      return rows.length===1 ? rows[0] : undefined;\n    });\n  }\n  async activateResident(phone:string,code:string,password:string,ip:string){\n    await this.limitAttempts(phone,ip,\"residentActivate\");\n    const u=await this.activeResident(phone);\n    const fail=new UnauthorizedException(\"Check the phone and setup code, or request a new code.\");\n    if(!u?.estateId || ![\"RESIDENT\",\"HOUSEHOLD_MEMBER\"].includes(u.role) || !u.passwordHash?.startsWith(\"setup:\"))throw fail;\n    const [,expiry,hash]=u.passwordHash.split(\":\");\n    if(!(Number(expiry)>Date.now()) || !await bcrypt.compare(code,hash))throw fail;\n    const passwordHash=\"resident:\"+await bcrypt.hash(createHash(\"sha256\").update(password).digest(\"hex\"),12),estateId=u.estateId;\n    await withTenant(estateId,async tx=>{\n      if(Number(expiry)<=Date.now())throw fail;\n      const result=await tx.user.updateMany({where:{id:u.id,estateId,phoneE164:phone,role:u.role,deletedAt:null,status:\"ACTIVE\",passwordHash:u.passwordHash},data:{passwordHash}});\n      if(result.count!==1)throw fail;\n      await tx.auditLog.create({data:{estateId,actorId:u.id,actorRole:u.role,action:\"RESIDENT_PASSWORD_SET\",entityType:\"User\",entityId:u.id,ip}});\n    });\n    return {ok:true};\n  }\n  async verifyResidentPassword(phone: string, password: string, ip: string) {\n    const key=await this.limitAttempts(phone,ip,\"residentSignIn\");\n    const user=await this.activeResident(phone);\n    if(!user?.estateId || !user.passwordHash || !user.passwordHash.startsWith(\"resident:\") || !await bcrypt.compare(createHash(\"sha256\").update(password).digest(\"hex\"),user.passwordHash.slice(9)))\n      throw new UnauthorizedException(\"Invalid phone or PASSWORD.\");\n    await this.redis.del(key);\n    const tokens = await this.tokens.issue({ id: user.id, estateId: user.estateId, role: user.role });\n    await this.audit.log({ estateId: user.estateId, actorId: user.id, actorRole: user.role, action: \"LOGIN_SUCCESS\", entityType: \"User\", entityId: user.id, after: { method: \"password\" }, ip });\n"
+      ]
+    ]
+  ],
+  "api/src/auth/auth.controller.ts": [
+    "517370cb6f0298c3c74d3f79bf8e8faa68a496e9dbf57f658056dc092e5cb1cd",
+    [
+      [
+        0,
+        0,
+        "import { Length, Matches, IsString } from \"class-validator\";\n"
+      ],
+      [
+        14,
+        0,
+        "class ResidentPasswordDto extends OtpRequestDto {\n @IsString() @Length(12,128) @Matches(/\\S/) password!:string;\n}\nclass ResidentActivationDto extends ResidentPasswordDto {\n @IsString() @Matches(/^\\d{10}$/) code!:string;\n}\n"
+      ],
+      [
+        46,
+        0,
+        "\n  @Roles(\"ESTATE_ADMIN\") @Post(\"resident/password/invite\") @HttpCode(200) @Header(\"Cache-Control\",\"no-store\")\n  inviteResident(@CurrentUser() actor:AuthUser,@Body() dto:OtpRequestDto,@Req() req:Request){\n    return this.auth.inviteResident(actor,dto.phone,req.ip??\"\");\n  }\n  @Public() @Post(\"resident/password/activate\") @HttpCode(200)\n  activateResident(@Body() dto:ResidentActivationDto,@Req() req:Request){\n    return this.auth.activateResident(dto.phone,dto.code,dto.password,req.ip??\"\");\n  }\n  @Public() @Post(\"resident/password/verify\") @HttpCode(200)\n  loginResident(@Body() dto:ResidentPasswordDto,@Req() req:Request){\n    return this.auth.verifyResidentPassword(dto.phone,dto.password,req.ip??\"\");\n  }\n"
+      ]
+    ]
+  ],
+  "api/src/passes/passes.service.ts": [
+    "2c2e72b2f809e9d39a2664a8b3fecd8c70308a37e93bb60a615e1ac70f907ab6",
+    [
+      [
+        0,
+        0,
+        "import { randomInt } from \"node:crypto\";\n"
+      ],
+      [
+        15,
+        1,
+        "      const code = String(randomInt(100000,1000000));\n"
+      ],
+      [
+        71,
+        1,
+        "          after: { guestName: dto.guestName, validFrom: from, validTo: to }, ip\n"
+      ],
+      [
+        134,
+        1,
+        "      if (dto.code && /^\\d{6}$/.test(dto.code)) {\n        const at = new Date();\n        const matches = await tx.guestPass.findMany({ where: { estateId, code: dto.code, deletedAt: null,\n          status: \"ACTIVE\", validFrom: { lte: at }, validTo: { gt: at } }, take: 2 });\n        return matches.length === 1 ? matches[0] : null;\n      }\n"
+      ],
+      [
+        137,
+        1,
+        "    if (!pass || pass.deletedAt) return { valid: false, reason: \"not_found\" };\n"
+      ],
+      [
+        141,
+        1,
+        "    if (now >= pass.validTo) return { valid: false, reason: \"expired\", pass };\n"
+      ],
+      [
+        154,
+        8,
+        "    const expiry = new Date(pass.validTo).toLocaleString(\"en-GB\", {timeZone:\"Africa/Lagos\"});\n    const shareMessage = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid until ${expiry} WAT (Abuja). Show this code to the guard. Please do not forward it.`;\n    const whatsappUrl = \"https://wa.me/?text=\" + encodeURIComponent(shareMessage);\n    return { ...pass, shareUrl, whatsappUrl, shareMessage };\n"
+      ]
+    ]
+  ],
+  "admin/app/onboarding/page.tsx": [
+    "572bc9479b4a42efce17b2a7d975f78d131eafe64fd15c2f990bcf4f9f591034",
+    [
+      [
+        156,
+        0,
+        "        <ResidentSetup />\n"
+      ],
+      [
+        187,
+        0,
+        "\nfunction ResidentSetup(){\n const [phone,setPhone]=useState(\"\"),[busy,wait]=useState(false),[error,show]=useState(\"\");\n const [invite,set]=useState<{name:string;code:string}>();\n useEffect(()=>{\n   if(!invite)return;\n   const timer=setTimeout(()=>set(undefined),600000);\n   return ()=>clearTimeout(timer);\n },[invite]);\n return <section className=\"bg-white border rounded-lg p-6 space-y-3\">\n <h2 className=\"text-xl font-semibold text-navy\">4. Set up resident password</h2>\n <p>For an existing resident without a password. Verify their identity in person before sharing the setup code. A new code replaces the previous one.</p>\n <form className=\"flex flex-wrap gap-2\" onSubmit={async e=>{\n   e.preventDefault();if(busy)return;\n   wait(true);show(\"\");set(undefined);\n   try{set(await api<{name:string;code:string}>(\"/auth/resident/password/invite\",{method:\"POST\",body:JSON.stringify({phone:phone.replace(/[\\s()-]/g,\"\")})}))}\n   catch(err){show(errorMessage(err))}finally{wait(false)}\n }}>\n <input className=\"border rounded p-2\" aria-label=\"Registered resident phone\" placeholder=\"+234...\" type=\"tel\" required disabled={busy} value={phone} onChange={e=>{setPhone(e.target.value);set(undefined)}}/>\n <button disabled={busy} className=\"bg-amber rounded p-2\">{busy?\"Creating\u2026\":\"Create resident setup code\"}</button></form>\n {error&&<p role=\"alert\">{error}</p>}\n {invite&&<div className=\"bg-slate-100 p-4 rounded\"><p>{invite.name} \u00b7 {phone}</p>\n <strong className=\"text-2xl tracking-widest\">{invite.code}</strong>\n <p>Valid once for 10 minutes. In Resident, tap First time? Set my password.</p>\n <button className=\"underline\" onClick={()=>set(undefined)}>Hide code</button></div>}\n </section>\n}\n"
+      ]
+    ]
+  ],
+  "mobile-resident/src/screens/LoginScreen.tsx": [
+    "6c5ae090705e6b988cceece2a4594fe00edc82d28985d77200ec31454b8651bd",
+    [
+      [
+        1,
+        1,
+        "import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet, Alert } from \"react-native\";\n"
+      ],
+      [
+        11,
+        0,
+        "  const [mode,change]=useState<\"login\"|\"setup\"|\"sms\">(\"login\");\n  const [password,setPassword]=useState(\"\"),[confirm,repeat]=useState(\"\");\n  function switchMode(next:typeof mode){\n    setPassword(\"\");repeat(\"\");setCode(\"\");setStage(\"phone\");change(next);\n  }\n  async function submit(){\n    if(loading)return;\n    if(!/^\\+[1-9]\\d{7,14}$/.test(phone))return Alert.alert(\"Use the registered number starting with +234, without the first 0.\");\n    if(mode===\"setup\" && (!/^\\d{10}$/.test(code)||password.length<12||!password.trim()||confirm!==password))\n      return Alert.alert(\"Enter the 10-digit setup code and the same password (12\u2013128 characters) twice.\");\n    if(mode===\"login\"&&password.length<12)return Alert.alert(\"Enter your password.\");\n    setLoading(true);\n    try{\n      if(mode===\"setup\"){\n        await api(\"/auth/resident/password/activate\",{method:\"POST\",body:JSON.stringify({phone,code,password})});\n        switchMode(\"login\");Alert.alert(\"Password saved\",\"Sign in with your new password.\");return;\n      }\n      const res=await api<{accessToken:string;refreshToken:string}>(\"/auth/resident/password/verify\",{method:\"POST\",body:JSON.stringify({phone,password})});\n      await setTokens(res.accessToken,res.refreshToken);\n      setPassword(\"\");registerForPush().catch(()=>{});onLoggedIn();\n    }catch(e){Alert.alert(\"Resident access\",(e as Error).message)}\n    finally{setLoading(false)}\n  }\n"
+      ],
+      [
+        33,
+        3,
+        "    <ScrollView keyboardShouldPersistTaps=\"handled\" style={{backgroundColor:\"#0F2A44\"}} contentContainerStyle={[s.c,{flex:0,flexGrow:1}]}>\n      <Text style={s.t}>OikusNexus Resident</Text>\n      {mode!==\"sms\"?<>\n      <Text style={{color:\"white\",marginBottom:12}}>{mode===\"setup\"?\"Get a setup code from your estate admin. Choose a private password.\":\"Sign in with your registered number and password.\"}</Text>\n      <TextInput style={s.i} placeholder=\"+234...\" placeholderTextColor=\"#666\" keyboardType=\"phone-pad\" value={phone} onChangeText={v=>setPhone(v.replace(/[\\s()-]/g,\"\"))}/>\n      {mode===\"setup\"&&<TextInput style={s.i} placeholder=\"10-digit setup code\" placeholderTextColor=\"#666\" secureTextEntry keyboardType=\"number-pad\" maxLength={10} value={code} onChangeText={setCode}/>}\n      <TextInput style={s.i} placeholder={mode===\"setup\"?\"New password (12+ characters)\":\"password\"} placeholderTextColor=\"#666\" secureTextEntry autoCapitalize=\"none\" autoCorrect={false} maxLength={128} value={password} onChangeText={setPassword}/>\n      {mode===\"setup\"&&<TextInput style={s.i} placeholder=\"Confirm password\" placeholderTextColor=\"#666\" secureTextEntry autoCapitalize=\"none\" autoCorrect={false} maxLength={128} value={confirm} onChangeText={repeat}/>}\n      <TouchableOpacity style={s.b} disabled={loading} onPress={submit}><Text style={s.bt}>{loading?\"\u2026\":mode===\"setup\"?\"Save password\":\"Sign in\"}</Text></TouchableOpacity>\n      </>:stage === \"phone\" ? (\n"
+      ],
+      [
+        52,
+        1,
+        "    <TouchableOpacity disabled={loading} onPress={()=>switchMode(mode===\"login\"?\"setup\":\"login\")}><Text style={{color:\"white\",paddingVertical:18}}>{mode===\"login\"?\"First time? Set my password\":\"Back to password sign-in\"}</Text></TouchableOpacity>\n    {mode===\"login\"&&<TouchableOpacity disabled={loading} onPress={()=>switchMode(\"sms\")}><Text style={{color:\"white\"}}>Use SMS if enabled</Text></TouchableOpacity>}\n    </ScrollView>\n"
+      ],
+      [
+        58,
+        1,
+        "  t: { color: \"#F5A623\", fontSize: 28, fontWeight: \"700\", marginBottom: 32 },\n"
+      ]
+    ]
+  ],
+  "mobile-resident/src/screens/CreatePassScreen.tsx": [
+    "a28f3cf643bc972f676ca2cc27032c23aae833576a126015d4bab8890b7c8f7c",
+    [
+      [
+        1,
+        1,
+        "import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Linking, Share } from \"react-native\";\n"
+      ],
+      [
+        18,
+        2,
+        "    if (!guestName.trim()) { Alert.alert(\"Missing\", \"Guest name required.\"); return; }\n    const hours = Number(hoursValid);\n    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return Alert.alert(\"Enter 1 to 720 hours.\");\n"
+      ],
+      [
+        26,
+        2,
+        "          unitId, guestName: guestName.trim(),\n          guestPhone: guestPhone.trim() || undefined,\n"
+      ],
+      [
+        36,
+        0,
+        "  }\n\n  async function sendPass(whatsapp: boolean) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(result.id));\n      if (pass.status !== \"ACTIVE\" || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = pass.shareMessage || `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid until ${new Date(pass.validTo).toUTCString()}. Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n"
+      ],
+      [
+        51,
+        1,
+        "        <TouchableOpacity style={s.b} onPress={() => sendPass(true)}>\n"
+      ],
+      [
+        54,
+        0,
+        "        <TouchableOpacity style={s.b} onPress={() => sendPass(false)}>\n          <Text style={s.bt}>Share via Telegram or other apps</Text>\n        </TouchableOpacity>\n        <Text style={s.label}>Select only your visitor before sending.</Text>\n"
+      ]
+    ]
+  ]
+};
+for (const [file,[expected,changes]] of Object.entries(patch)){
+ const path=root+file;
+ if(file.startsWith('mobile-resident/')&&!fs.existsSync(path))continue;
+ const old=fs.readFileSync(path,'utf8');
+ if(crypto.createHash('sha256').update(old).digest('hex')!==expected)throw Error('Unexpected base version: '+file);
+ const lines=old.match(/[^\n]*\n|[^\n]+$/g);
+ for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
+ fs.writeFileSync(path,lines.join(''));
+}
+console.log('M32 Resident access and visitor sharing installed');
+RES32
