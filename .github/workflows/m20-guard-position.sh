@@ -203,8 +203,8 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M33: Resident access and visitor pass management setup and sign-in
-node - "$target" <<'RES33'
+# M34: Resident access and visitor pass management setup and sign-in
+node - "$target" <<'RES34'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
   "api/src/auth/auth.service.ts": [
@@ -303,7 +303,7 @@ const patch={
       [
         154,
         8,
-        "    const expiry = new Date(pass.validTo).toLocaleString(\"en-GB\", {timeZone:\"Africa/Lagos\"});\n    const shareMessage = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid until ${expiry} WAT (Abuja). Show this code to the guard. Please do not forward it.`;\n    const whatsappUrl = \"https://wa.me/?text=\" + encodeURIComponent(shareMessage);\n    return { ...pass, shareUrl, whatsappUrl, shareMessage };\n"
+        "    const start = new Date(pass.validFrom).toLocaleString(\"en-GB\", {timeZone:\"Africa/Lagos\"});\n    const expiry = new Date(pass.validTo).toLocaleString(\"en-GB\", {timeZone:\"Africa/Lagos\"});\n    const shareMessage = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid from ${start} until ${expiry} WAT (Abuja). Show this code to the guard. Please do not forward it.`;\n    const whatsappUrl = \"https://wa.me/?text=\" + encodeURIComponent(shareMessage);\n    return { ...pass, shareUrl, whatsappUrl, shareMessage };\n"
       ]
     ]
   ],
@@ -361,14 +361,24 @@ const patch={
         "import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Linking, Share } from \"react-native\";\n"
       ],
       [
+        3,
+        0,
+        "\nfunction wat(ms:number){\n  return new Date(ms+3600000).toISOString().slice(0,16).replace(\"T\",\" \");\n}\nfunction startAt(day:string,time:string){\n  const value=day+\" \"+time;\n  const ms=Date.parse(day+\"T\"+time+\":00+01:00\");\n  return Number.isFinite(ms)&&wat(ms)===value?ms:NaN;\n}\n"
+      ],
+      [
+        9,
+        0,
+        "  const [later,setLater]=useState(false);\n  const [day,setDay]=useState(()=>wat(Date.now()+86400000).slice(0,10));\n  const [time,setTime]=useState(\"09:00\");\n"
+      ],
+      [
         15,
         0,
         "  const [history,setHistory]=useState<any[]|null>(null);\n  const [filter,setFilter]=useState(\"All\");\n  function stateOf(p:any){\n    if(p.used) return \"Used\";\n    if(p.status===\"REVOKED\") return \"Cancelled\";\n    if(p.status!==\"ACTIVE\" || !(Date.parse(p.validTo)>Date.now())) return \"Expired\";\n    return Date.parse(p.validFrom)<=Date.now()?\"Active\":\"Scheduled\";\n  }\n  async function loadPasses(){\n    setBusy(true);\n    try { setHistory(await api<any[]>(\"/passes\")); setResult(null); }\n    catch { Alert.alert(\"Could not load passes\",\"Check your connection and try again.\"); }\n    finally {setBusy(false);}\n  }\n  function cancelPass(p:any){\n    Alert.alert(\"Cancel visitor pass?\", \"Cancel the pass for \"+p.guestName+\"? This cannot be undone.\",[\n      {text:\"Keep pass\",style:\"cancel\"},\n      {text:\"Cancel pass\",style:\"destructive\",onPress:async()=>{\n        setBusy(true);\n        try {\n          const reply=await api<{status:string}>(\"/passes/\"+encodeURIComponent(p.id)+\"/revoke\",{method:\"POST\",body:\"{}\"});\n          if(reply.status!==\"REVOKED\") throw new Error();\n          setHistory(old=>old?.map(item=>item.id===p.id?{...item,status:\"REVOKED\"}:item)??null);\n          Alert.alert(\"Pass cancelled\");\n        } catch {Alert.alert(\"Cancellation not confirmed\",\"Refresh your passes before trying again.\");}\n        finally {setBusy(false);}\n      }}\n    ]);\n  }\n\n"
       ],
       [
         18,
-        2,
-        "    if (!guestName.trim()) { Alert.alert(\"Missing\", \"Guest name required.\"); return; }\n    const hours = Number(hoursValid);\n    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return Alert.alert(\"Enter 1 to 720 hours.\");\n"
+        3,
+        "    if (!guestName.trim()) { Alert.alert(\"Missing\", \"Guest name required.\"); return; }\n    const hours = Number(hoursValid);\n    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return Alert.alert(\"Enter 1 to 720 hours.\");\n    const now = later?startAt(day.trim(),time.trim()):Date.now();\n    if(later&&(!Number.isFinite(now)||now<=Date.now())) return Alert.alert(\"Choose a future start\",\"Use YYYY-MM-DD and 24-hour HH:MM in Abuja time.\");\n"
       ],
       [
         26,
@@ -378,12 +388,17 @@ const patch={
       [
         38,
         0,
-        "  async function sendPass(whatsapp: boolean, selected=result) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(selected.id));\n      if (stateOf(pass) !== \"Active\" || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = pass.shareMessage || `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid until ${new Date(pass.validTo).toUTCString()}. Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n  }\n\n  if(history!==null){\n    const shown=history.filter(p=>filter===\"All\"||stateOf(p)===filter);\n    return <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>My visitor passes</Text>\n      <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?\"Updating\u2026\":\"Refresh recent passes\"}</Text></TouchableOpacity>\n      <View style={{flexDirection:\"row\",flexWrap:\"wrap\",marginVertical:14}}>\n        {[\"All\",\"Active\",\"Scheduled\",\"Used\",\"Expired\",\"Cancelled\"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{padding:9}}><Text style={{color:f===filter?\"#F5A623\":\"white\"}}>{f}</Text></TouchableOpacity>)}\n      </View>\n      {!shown.length&&<Text style={s.label}>No matching passes.</Text>}\n      {shown.map(p=><View key={p.id} style={s.card}>\n        <Text style={s.cardVal}>{p.guestName} \u00b7 {stateOf(p)}</Text>\n        <Text style={s.cardLbl}>Valid until {new Date(p.validTo).toLocaleString()}</Text>\n        {stateOf(p)===\"Active\"&&<TouchableOpacity disabled={busy} style={s.b} onPress={()=>sendPass(false,p)}><Text style={s.bt}>Share again</Text></TouchableOpacity>}\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} onPress={()=>cancelPass(p)}><Text style={{color:\"#982331\",paddingTop:20}}>Cancel pass</Text></TouchableOpacity>}\n      </View>)}\n    </ScrollView>;\n  }\n"
+        "  async function sendPass(whatsapp: boolean, selected=result) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(selected.id));\n      if (![\"Active\",\"Scheduled\"].includes(stateOf(pass)) || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid from ${wat(Date.parse(pass.validFrom))} until ${wat(Date.parse(pass.validTo))} WAT (Abuja). Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n  }\n\n  if(history!==null){\n    const shown=history.filter(p=>filter===\"All\"||stateOf(p)===filter);\n    return <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>My visitor passes</Text>\n      <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?\"Updating\u2026\":\"Refresh recent passes\"}</Text></TouchableOpacity>\n      <View style={{flexDirection:\"row\",flexWrap:\"wrap\",marginVertical:14}}>\n        {[\"All\",\"Active\",\"Scheduled\",\"Used\",\"Expired\",\"Cancelled\"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{padding:9}}><Text style={{color:f===filter?\"#F5A623\":\"white\"}}>{f}</Text></TouchableOpacity>)}\n      </View>\n      {!shown.length&&<Text style={s.label}>No matching passes.</Text>}\n      {shown.map(p=><View key={p.id} style={s.card}>\n        <Text style={s.cardVal}>{p.guestName} \u00b7 {stateOf(p)}</Text>\n        <Text style={s.cardLbl}>From {wat(Date.parse(p.validFrom))} to {wat(Date.parse(p.validTo))} WAT</Text>\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} style={s.b} onPress={()=>sendPass(false,p)}><Text style={s.bt}>Share again</Text></TouchableOpacity>}\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} onPress={()=>cancelPass(p)}><Text style={{color:\"#982331\",paddingTop:20}}>Cancel pass</Text></TouchableOpacity>}\n      </View>)}\n    </ScrollView>;\n  }\n"
       ],
       [
         40,
         1,
         "      <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes \u2192</Text></TouchableOpacity>\n"
+      ],
+      [
+        48,
+        2,
+        "          <Text style={s.cardLbl}>Valid from (Abuja)</Text>\n          <Text style={s.cardVal}>{wat(Date.parse(result.validFrom))}</Text>\n          <Text style={s.cardLbl}>Valid until (Abuja)</Text>\n          <Text style={s.cardVal}>{wat(Date.parse(result.validTo))}</Text>\n"
       ],
       [
         51,
@@ -399,6 +414,11 @@ const patch={
         59,
         1,
         "    <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes \u2192</Text></TouchableOpacity>\n"
+      ],
+      [
+        68,
+        0,
+        "      <Text style={s.label}>Start time \u00b7 Abuja (WAT)</Text>\n      <View style={{flexDirection:\"row\"}}>\n        {[\"Now\",\"Schedule\"].map((label,i)=><TouchableOpacity key={label} onPress={()=>setLater(i===1)} style={{padding:14,backgroundColor:later===(i===1)?\"#F5A623\":\"#fff\",borderRadius:8,marginRight:10}}><Text style={s.bt}>{label}</Text></TouchableOpacity>)}\n      </View>\n      {later&&<View>\n        <Text style={s.label}>Date (YYYY-MM-DD)</Text>\n        <TextInput style={s.i} value={day} onChangeText={setDay} maxLength={10}/>\n        <TouchableOpacity onPress={()=>setDay(wat(Date.now()+86400000).slice(0,10))}><Text style={[s.backT,{paddingVertical:10}]}>Use tomorrow</Text></TouchableOpacity>\n        <Text style={s.label}>Time (24-hour HH:MM)</Text>\n        <TextInput style={s.i} value={time} onChangeText={setTime} maxLength={5}/>\n      </View>}\n"
       ]
     ]
   ]
@@ -412,5 +432,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M33 Resident access and visitor pass management installed');
-RES33
+console.log('M34 Resident access and visitor pass management installed');
+RES34
