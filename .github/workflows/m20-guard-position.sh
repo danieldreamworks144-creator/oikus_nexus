@@ -203,8 +203,8 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M32: Resident access and visitor sharing setup and sign-in
-node - "$target" <<'RES32'
+# M33: Resident access and visitor pass management setup and sign-in
+node - "$target" <<'RES33'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
   "api/src/auth/auth.service.ts": [
@@ -274,6 +274,16 @@ const patch={
         71,
         1,
         "          after: { guestName: dto.guestName, validFrom: from, validTo: to }, ip\n"
+      ],
+      [
+        86,
+        1,
+        "      const used = new Set((await tx.visitLog.findMany({\n        where: {estateId, passId:{in:passes.map(p=>p.id)}}, select:{passId:true}\n      })).map(v=>v.passId));\n      return passes.map(p=>this.withShareLinks({...p,used:used.has(p.id)}));\n"
+      ],
+      [
+        97,
+        1,
+        "    const used = !!await withTenant(estateId,tx=>tx.visitLog.findFirst({where:{estateId,passId},select:{id:true}}));\n    return this.withShareLinks({...pass,used});\n"
       ],
       [
         134,
@@ -351,6 +361,11 @@ const patch={
         "import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Linking, Share } from \"react-native\";\n"
       ],
       [
+        15,
+        0,
+        "  const [history,setHistory]=useState<any[]|null>(null);\n  const [filter,setFilter]=useState(\"All\");\n  function stateOf(p:any){\n    if(p.used) return \"Used\";\n    if(p.status===\"REVOKED\") return \"Cancelled\";\n    if(p.status!==\"ACTIVE\" || !(Date.parse(p.validTo)>Date.now())) return \"Expired\";\n    return Date.parse(p.validFrom)<=Date.now()?\"Active\":\"Scheduled\";\n  }\n  async function loadPasses(){\n    setBusy(true);\n    try { setHistory(await api<any[]>(\"/passes\")); setResult(null); }\n    catch { Alert.alert(\"Could not load passes\",\"Check your connection and try again.\"); }\n    finally {setBusy(false);}\n  }\n  function cancelPass(p:any){\n    Alert.alert(\"Cancel visitor pass?\", \"Cancel the pass for \"+p.guestName+\"? This cannot be undone.\",[\n      {text:\"Keep pass\",style:\"cancel\"},\n      {text:\"Cancel pass\",style:\"destructive\",onPress:async()=>{\n        setBusy(true);\n        try {\n          const reply=await api<{status:string}>(\"/passes/\"+encodeURIComponent(p.id)+\"/revoke\",{method:\"POST\",body:\"{}\"});\n          if(reply.status!==\"REVOKED\") throw new Error();\n          setHistory(old=>old?.map(item=>item.id===p.id?{...item,status:\"REVOKED\"}:item)??null);\n          Alert.alert(\"Pass cancelled\");\n        } catch {Alert.alert(\"Cancellation not confirmed\",\"Refresh your passes before trying again.\");}\n        finally {setBusy(false);}\n      }}\n    ]);\n  }\n\n"
+      ],
+      [
         18,
         2,
         "    if (!guestName.trim()) { Alert.alert(\"Missing\", \"Guest name required.\"); return; }\n    const hours = Number(hoursValid);\n    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return Alert.alert(\"Enter 1 to 720 hours.\");\n"
@@ -361,9 +376,14 @@ const patch={
         "          unitId, guestName: guestName.trim(),\n          guestPhone: guestPhone.trim() || undefined,\n"
       ],
       [
-        36,
+        38,
         0,
-        "  }\n\n  async function sendPass(whatsapp: boolean) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(result.id));\n      if (pass.status !== \"ACTIVE\" || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = pass.shareMessage || `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid until ${new Date(pass.validTo).toUTCString()}. Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n"
+        "  async function sendPass(whatsapp: boolean, selected=result) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(selected.id));\n      if (stateOf(pass) !== \"Active\" || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = pass.shareMessage || `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid until ${new Date(pass.validTo).toUTCString()}. Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n  }\n\n  if(history!==null){\n    const shown=history.filter(p=>filter===\"All\"||stateOf(p)===filter);\n    return <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>My visitor passes</Text>\n      <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?\"Updating\u2026\":\"Refresh recent passes\"}</Text></TouchableOpacity>\n      <View style={{flexDirection:\"row\",flexWrap:\"wrap\",marginVertical:14}}>\n        {[\"All\",\"Active\",\"Scheduled\",\"Used\",\"Expired\",\"Cancelled\"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{padding:9}}><Text style={{color:f===filter?\"#F5A623\":\"white\"}}>{f}</Text></TouchableOpacity>)}\n      </View>\n      {!shown.length&&<Text style={s.label}>No matching passes.</Text>}\n      {shown.map(p=><View key={p.id} style={s.card}>\n        <Text style={s.cardVal}>{p.guestName} \u00b7 {stateOf(p)}</Text>\n        <Text style={s.cardLbl}>Valid until {new Date(p.validTo).toLocaleString()}</Text>\n        {stateOf(p)===\"Active\"&&<TouchableOpacity disabled={busy} style={s.b} onPress={()=>sendPass(false,p)}><Text style={s.bt}>Share again</Text></TouchableOpacity>}\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} onPress={()=>cancelPass(p)}><Text style={{color:\"#982331\",paddingTop:20}}>Cancel pass</Text></TouchableOpacity>}\n      </View>)}\n    </ScrollView>;\n  }\n"
+      ],
+      [
+        40,
+        1,
+        "      <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes \u2192</Text></TouchableOpacity>\n"
       ],
       [
         51,
@@ -374,6 +394,11 @@ const patch={
         54,
         0,
         "        <TouchableOpacity style={s.b} onPress={() => sendPass(false)}>\n          <Text style={s.bt}>Share via Telegram or other apps</Text>\n        </TouchableOpacity>\n        <Text style={s.label}>Select only your visitor before sending.</Text>\n"
+      ],
+      [
+        59,
+        1,
+        "    <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes \u2192</Text></TouchableOpacity>\n"
       ]
     ]
   ]
@@ -387,5 +412,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M32 Resident access and visitor sharing installed');
-RES32
+console.log('M33 Resident access and visitor pass management installed');
+RES33
