@@ -203,10 +203,30 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M37: Resident access and visitor pass management setup and sign-in
-node - "$target" <<'RES37'
+# M38: Resident access and visitor pass management setup and sign-in
+node - "$target" <<'RES38'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
+  "mobile-resident/src/screens/EmergencyServices.tsx": [
+    "3e541e587ea6ac6e8831bea760cc5c94eda4033a32bb6ca8f48ad7b926e4280e",
+    [
+      [
+        1,
+        1,
+        "import { Alert, Button, Linking, ScrollView, Share, Text, View } from \"react-native\";\nimport * as Location from \"expo-location\";\n"
+      ],
+      [
+        4,
+        0,
+        "\nfunction locationMessage(fix:Location.LocationObject) {\n  const {latitude,longitude,accuracy}=fix.coords;\n  const age=Date.now()-fix.timestamp;\n  if(!Number.isFinite(age)||age< -5000||age>120000||!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180) throw Error();\n  const point=latitude.toFixed(6)+\",\"+longitude.toFixed(6);\n  const range=accuracy!=null&&Number.isFinite(accuracy)&&accuracy>0?\"Estimated accuracy: \"+Math.ceil(accuracy)+\" m\":\"Accuracy unknown\";\n  return [\"I need help. My approximate location at \"+new Date(fix.timestamp).toUTCString(),point,range,\"https://www.google.com/maps?q=\"+point].join(\"\\n\");\n}\n\nfunction LocationCard(){\n  const [busy,setBusy]=useState(false);\n  const [fix,setFix]=useState<Location.LocationObject|null>(null);\n  const [info,setInfo]=useState(\"\");\n  async function locate(){\n    setBusy(true);setFix(null);setInfo(\"\");\n    let timer:ReturnType<typeof setTimeout>|undefined;\n    try{\n      const permission=await Location.requestForegroundPermissionsAsync();\n      if(permission.status!==\"granted\"){setInfo(\"Location permission denied. You can still call and describe a nearby landmark.\");return;}\n      const point=await Promise.race([\n        Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),\n        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error()),15000);})\n      ]);\n      setInfo(locationMessage(point));setFix(point);\n    }catch{setInfo(\"No recent location available. Try again or give a landmark by phone.\");}\n    finally{if(timer)clearTimeout(timer);setBusy(false);}\n  }\n  async function share(){\n    if(!fix)return;\n    let message:string;\n    try{message=locationMessage(fix);}\n    catch{setFix(null);setInfo(\"Location is out of date. Get a new location.\");return;}\n    try{await Share.share({message});}catch{Alert.alert(\"Could not open sharing\",\"You can read the coordinates over the phone.\");}\n  }\n  return <View style={{backgroundColor:\"white\",padding:14,gap:8,borderRadius:12}}>\n    <Text style={{fontSize:18,fontWeight:\"700\"}}>Share my location</Text>\n    <Text>Preview a one-time message. Choose a trusted contact and send it yourself. This does not dispatch help.</Text>\n    <Button title={busy?\"Finding location\u2026\":fix?\"Refresh location\":\"Preview my location\"} disabled={busy} onPress={locate}/>\n    {!!info&&<Text selectable>{info}</Text>}\n    {fix&&<><Button title=\"Choose who to share with\" onPress={share}/><Button title=\"Clear preview\" onPress={()=>{setFix(null);setInfo(\"\");}}/></>}\n  </View>;\n}\n"
+      ],
+      [
+        21,
+        0,
+        "    <Button color=\"#a5162b\" title=\"Nigeria emergency \u00b7 Dial 112\" onPress={()=>Linking.openURL(\"tel:112\").catch(()=>Alert.alert(\"Dial manually\",\"112\"))}/>\n    <LocationCard/>\n"
+      ]
+    ]
+  ],
   "api/src/visits/visits.controller.ts": [
     "24a156669c9884463629e32adb886002826ad5af9e2aef0827db9856c8323dad",
     [
@@ -467,5 +487,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M37 Resident access and visitor pass management installed');
-RES37
+console.log('M38 Resident access and visitor pass management installed');
+RES38
