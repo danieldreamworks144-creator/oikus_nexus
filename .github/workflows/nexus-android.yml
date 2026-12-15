@@ -62,7 +62,20 @@ jobs:
           fi
           "$manager" --sdk_root="$ANDROID_HOME" 'platforms;android-34' 'build-tools;34.0.0' 'cmake;3.22.1' 'ndk;26.1.10909125'
           cat > "$RUNNER_TEMP/guard-ndk.init.gradle" <<'GRADLE'
+          def useMirror = { repos ->
+              repos.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).all { repo ->
+                  if (repo.url.host == "repo.maven.apache.org" && System.getenv("NEXUS_MIRROR") == "yes") {
+                      repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+          }
+          gradle.beforeSettings { settings ->
+              useMirror(settings.pluginManagement.repositories)
+              useMirror(settings.dependencyResolutionManagement.repositories)
+          }
           gradle.beforeProject { project ->
+              useMirror(project.buildscript.repositories)
+              useMirror(project.repositories)
               project.pluginManager.withPlugin("com.android.library") {
                   project.extensions.getByName("androidComponents").finalizeDsl { android ->
                       android.ndkVersion = "26.1.10909125"
@@ -72,7 +85,22 @@ jobs:
           GRADLE
       - name: Compile Android APK
         working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
-        run: bash ./gradlew --stacktrace --no-daemon --max-workers=2 -I "$RUNNER_TEMP/guard-ndk.init.gradle" -PreactNativeArchitectures=arm64-v8a :app:assembleRelease
+        shell: bash
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/nexus-gradle.log"
+          for attempt in 1 2 3; do
+            export NEXUS_MIRROR=yes
+            if [[ "$attempt" == 2 ]]; then export NEXUS_MIRROR=no; fi
+            if bash ./gradlew --stacktrace --no-daemon --max-workers=2 -I "$RUNNER_TEMP/guard-ndk.init.gradle" -PreactNativeArchitectures=arm64-v8a :app:assembleRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eiq 'status code (429|50[0234])|Too Many Requests|Connection timed out|Read timed out|Could not (GET|HEAD).*maven-central.storage-download.googleapis.com' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Dependency download failed. Retrying with alternate repository."
+            sleep "$((attempt * 45))"
+          done
       - name: Verify APK signature
         working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
         run: |
