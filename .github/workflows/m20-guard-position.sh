@@ -203,10 +203,90 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M39: Resident access and visitor pass management setup and sign-in
-node - "$target" <<'RES39'
+# M40: Resident access and visitor pass management setup and sign-in
+node - "$target" <<'RES40'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
+  "mobile-resident/src/screens/HomeScreen.tsx": [
+    "c0e8dc705c3f5e1de2e67a38c213ec7759b9f230f5a3684c6e49b1d0e422ae3f",
+    [
+      [
+        0,
+        2,
+        "import { useState, useEffect, useRef } from \"react\";\nimport { AppState, Alert, View, Text, TouchableOpacity, StyleSheet, ScrollView } from \"react-native\";\n"
+      ],
+      [
+        3,
+        1,
+        "import { connectSocket, type VisitPendingEvent } from \"../lib/websocket\";\n"
+      ],
+      [
+        28,
+        0,
+        "  const [filter,filterBy]=useState(\"All\");\n  const [expanded,expand]=useState(\"\");\n  const [status,setStatus]=useState(\"Loading notices\u2026\");\n  const [saving,save]=useState(\"\");\n  const version=useRef(0);\n  async function refresh(){\n    const seq=++version.current;\n    try{\n      const rows=await api<any[]>(\"/notices\");\n      if(seq!==version.current)return;\n      setNotices(rows);setStatus(\"\");\n    }catch{if(seq===version.current)setStatus(\"Could not refresh. Notices may be out of date.\");}\n  }\n  async function mark(id:string){\n    save(id);\n    try{\n      await api(\"/notices/\"+encodeURIComponent(id)+\"/read\",{method:\"POST\",body:\"{}\"});\n      setNotices(old=>old.map(n=>n.id===id?{...n,read:true}:n));await refresh();\n    }catch{Alert.alert(\"Read status not confirmed\",\"Refresh and try again.\");}\n    finally{save(\"\");}\n  }\n  const unread=notices.filter(n=>!n.read).length;\n  const visible=notices.filter(n=>filter===\"All\"||(filter===\"Unread\"?!n.read:n.priority===filter.toUpperCase()));\n"
+      ],
+      [
+        32,
+        1,
+        "    void refresh();\n    const sub=AppState.addEventListener(\"change\",state=>{if(state===\"active\")void refresh();});\n    return ()=>{version.current++;sub.remove();};\n"
+      ],
+      [
+        37,
+        0,
+        "    let active=true;\n"
+      ],
+      [
+        43,
+        2,
+        "    }).then(sock=>{\n      if(!active){sock?.disconnect();return;}\n      sock?.on(\"notice:new\",refresh);sock?.on(\"connect\",refresh);\n      cleanup=()=>{sock?.off(\"notice:new\",refresh);sock?.off(\"connect\",refresh);sock?.disconnect();};\n    }).catch(()=>{});\n    return ()=>{active=false;cleanup?.();};\n"
+      ],
+      [
+        94,
+        3,
+        "        <Text style={s.sec}>Estate announcements \u00b7 {unread} unread</Text>\n        <View style={{flexDirection:\"row\",flexWrap:\"wrap\"}}>\n          {[\"All\",\"Unread\",\"Important\",\"Emergency\"].map(f=><TouchableOpacity key={f} style={{padding:10}} onPress={()=>{filterBy(f);expand(\"\");}}>\n            <Text style={{color:filter===f?\"#F5A623\":\"white\"}}>{f}</Text>\n          </TouchableOpacity>)}\n          <TouchableOpacity onPress={refresh} style={{padding:10}}><Text style={s.nt}>Refresh</Text></TouchableOpacity>\n        </View>\n        {!!status&&<Text style={s.muted}>{status}</Text>}\n        {!status&&!visible.length&&<Text style={s.muted}>No matching announcements.</Text>}\n        {visible.map(n=><View key={n.id} style={s.notice}>\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{expanded:expanded===n.id}} onPress={()=>expand(expanded===n.id?\"\":n.id)}>\n            <Text style={{color:n.priority===\"EMERGENCY\"?\"#ffaaa1\":\"#cbd5e1\"}}>{n.read?\"\":\"Unread \u00b7 \"}{n.priority} \u00b7 {new Date(n.sentAt).toLocaleString()}</Text>\n"
+      ],
+      [
+        98,
+        4,
+        "            <Text style={s.nb} numberOfLines={expanded===n.id?undefined:3}>{n.body}</Text>\n            <Text style={[s.nt,{paddingVertical:10}]}>{expanded===n.id?\"Collapse\":\"Read full notice\"}</Text>\n          </TouchableOpacity>\n          {expanded===n.id&&!n.read&&<TouchableOpacity disabled={!!saving} style={s.actionBtn} onPress={()=>mark(n.id)}>\n            <Text style={s.actionT}>{saving===n.id?\"Saving\u2026\":\"Mark as read\"}</Text>\n          </TouchableOpacity>}\n        </View>)}\n"
+      ]
+    ]
+  ],
+  "api/src/notices/notices.service.ts": [
+    "e53945bcdabb94e586cf16c326e6f86f4a1f7f1b63aff6b82baada6ec1b813aa",
+    [
+      [
+        29,
+        5,
+        "    const targeted=audience.scope!==\"all\";\n    const targets=targeted||notice.priority===\"EMERGENCY\"?await this.recipients(estateId,audience):[];\n    const event={noticeId:notice.id,priority:notice.priority,sentAt:notice.sentAt.toISOString()};\n    if(targeted){\n      for(const target of targets)this.gateway.emitToUser(target.id,\"notice:new\",event);\n    }else this.gateway.emitToEstate(estateId,\"notice:new\",{...event,title:notice.title,body:notice.body,audience});\n"
+      ],
+      [
+        35,
+        1,
+        ""
+      ],
+      [
+        77,
+        0,
+        "    await this.checkAudience(estateId,userId,n.audience);\n"
+      ],
+      [
+        86,
+        0,
+        "    await this.checkAudience(estateId,userId,n.audience);\n"
+      ],
+      [
+        116,
+        0,
+        "  private async checkAudience(estateId:string,userId:string,audience:any){\n    if(!audience||audience.scope===\"all\")return;\n    const memberships=await withTenant(estateId,tx=>tx.householdMember.findMany({\n      where:{estateId,userId},include:{unit:{select:{id:true,block:true}}}\n    }));\n    if(!this.applies(audience,new Set(memberships.map(m=>m.unit.block||\"\").filter(Boolean)),new Set(memberships.map(m=>m.unit.id))))throw new NotFoundException();\n  }\n\n"
+      ],
+      [
+        137,
+        1,
+        "      return [];\n"
+      ]
+    ]
+  ],
   "mobile-resident/src/screens/EmergencyServices.tsx": [
     "3e541e587ea6ac6e8831bea760cc5c94eda4033a32bb6ca8f48ad7b926e4280e",
     [
@@ -487,5 +567,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M39 Resident access and visitor pass management installed');
-RES39
+console.log('M40 Resident access and visitor pass management installed');
+RES40
