@@ -203,10 +203,130 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M40: Resident access and visitor pass management setup and sign-in
-node - "$target" <<'RES40'
+# M41: Resident access and visitor pass management setup and sign-in
+node - "$target" <<'RES41'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
+  "api/src/resident-operations/service-requests.controller.ts": [
+    "fb66008f8beb8c1bd7d1a168a1f0ab0b00ac291537461dcb1829d22af824b378",
+    [
+      [
+        3,
+        1,
+        "import { IsBoolean, IsEnum, IsOptional, IsString, Length } from \"class-validator\";\n"
+      ],
+      [
+        12,
+        0,
+        "  @IsOptional() @IsBoolean() maintenance?: boolean;\n"
+      ]
+    ]
+  ],
+  "api/src/resident-operations/service-requests.service.ts": [
+    "f3eb1f466b08c0630a1220085be6c9e49f917b979d4686032d8f060195883740",
+    [
+      [
+        0,
+        0,
+        "import {randomUUID} from \"node:crypto\";\n"
+      ],
+      [
+        52,
+        1,
+        "          ...row, maintenance: _sourceKey?.startsWith(\"repair:\") ?? false, status: requestStatus({ ...row, assignedToId }),\n"
+      ],
+      [
+        70,
+        1,
+        "        const request = await tx.serviceRequest.create({ data: dto.maintenance ? {...data,sourceKey:\"repair:\"+randomUUID()} : data, select });\n"
+      ],
+      [
+        115,
+        0,
+        "      const followup = !!row.firstResponseAt && !!row.sourceKey?.startsWith(\"repair:\");\n"
+      ],
+      [
+        116,
+        2,
+        "        where: { id, estateId, assignedToId: user.userId, firstResponseAt: followup ? row.firstResponseAt : null, closedAt: null, adminResponse:row.adminResponse },\n        data: { adminResponse: message, firstResponseAt: row.firstResponseAt ?? new Date() },\n"
+      ],
+      [
+        120,
+        1,
+        "      await this.change(tx, user, estateId, id, followup ? \"REPAIR_PROGRESS_UPDATED\" : \"SERVICE_REQUEST_REPLIED\");\n"
+      ]
+    ]
+  ],
+  "admin/app/service-requests/page.tsx": [
+    "f0b3631c5527d247e9ee43b15d89c3cfd1ed48dd65d820a324da47c2a9e5b46c",
+    [
+      [
+        9,
+        1,
+        "  maintenance?:boolean; id: string; category: string; description: string; preferredTime: string | null;\n"
+      ],
+      [
+        77,
+        0,
+        "            {row.maintenance&&<strong>Estate maintenance \u00b7 {row.status===\"CLOSED\"?\"Closed\":row.adminResponse?\"Awaiting resident confirmation\":row.assigned?\"Assigned\":\"Awaiting assignment\"}</strong>}\n"
+      ],
+      [
+        95,
+        0,
+        "            {row.maintenance&&row.assignedToMe&&row.adminResponse&&row.status!==\"CLOSED\"&&<form onSubmit={e=>{e.preventDefault();void act(row.id,\"reply\")}}>\n              <label>Update resident (replaces the previous message)\n              <textarea className=\"block border rounded w-full p-2\" maxLength={1000} value={drafts[row.id]??\"\"} onChange={e=>setDrafts(old=>({...old,[row.id]:e.target.value}))}/></label>\n              <button className=\"bg-navy text-white rounded p-2\" disabled={busy||(drafts[row.id]??\"\").trim().length<3}>Send progress update</button>\n            </form>}\n"
+      ]
+    ]
+  ],
+  "mobile-resident/src/screens/ServiceRequestsScreen.tsx": [
+    "cccf0fe6a2d41cd6d3f09db10e016340015d953e2e3dcce0f4ac6d866824d9db",
+    [
+      [
+        12,
+        1,
+        "  maintenance?:boolean; id: string; category: Category; description: string; status: string;\n"
+      ],
+      [
+        18,
+        0,
+        "  const [repair,setRepair]=useState(false);\n  const [place,setPlace]=useState(\"\");\n  const [kind,setKind]=useState(\"Water\");\n"
+      ],
+      [
+        47,
+        1,
+        "        body: JSON.stringify({ maintenance:repair, category:repair?(kind===\"Water\"?\"PLUMBING\":kind===\"Electricity\"?\"ELECTRICAL\":\"OTHER\"):category, description:repair?\"[\"+kind+\"] \"+place.trim()+\" \u00b7 \"+description.trim():description.trim(), preferredTime: preferredTime.trim() || undefined }),\n"
+      ],
+      [
+        49,
+        1,
+        "      setPlace(\"\"); setDescription(\"\"); setPreferredTime(\"\");\n"
+      ],
+      [
+        68,
+        1,
+        "      <Text style={s.title}>Jobs and maintenance</Text>\n      <View style={s.options}><Button title=\"Service request\" disabled={busy||!repair} onPress={()=>setRepair(false)}/><Button title=\"Estate complaint\" disabled={busy||repair} onPress={()=>setRepair(true)}/></View>\n      {repair?<><Text>Report non-emergency maintenance. First response target: 24 hours. Use Emergency services for immediate danger.</Text>\n      <View style={s.options}>{[\"Water\",\"Electricity\",\"Roads\",\"Waste\",\"Lighting\",\"Other\"].map(k=><Button key={k} title={k} disabled={busy||kind===k} onPress={()=>setKind(k)}/>)}</View>\n      <TextInput style={s.input} placeholder=\"Location or landmark\" accessibilityLabel=\"Location or landmark\" value={place} onChangeText={setPlace} editable={!busy} maxLength={100}/>\n      </>:<>\n"
+      ],
+      [
+        76,
+        2,
+        "      </>}\n      <TextInput accessibilityLabel=\"Description\" placeholder={repair?\"Describe the problem\":\"Describe the job\"} style={s.input}\n        value={description} onChangeText={setDescription} maxLength={repair?870:1000} multiline editable={!busy} />\n"
+      ],
+      [
+        80,
+        1,
+        "      <Button title={busy ? \"Working\u2026\" : repair?\"Report issue\":\"Send request\"} disabled={busy || (repair&&(!place.trim()||description.trim().length>870)) || description.trim().length < 5} onPress={() => void submit()} />\n"
+      ],
+      [
+        89,
+        1,
+        "          <Text style={s.label}>{row.maintenance?\"Estate maintenance\":categories[row.category]} \u00b7 {row.status.replace(/_/g, \" \")}</Text>\n"
+      ],
+      [
+        92,
+        3,
+        "          {!!row.adminResponse && <Text>Latest update: {row.adminResponse}</Text>}\n          {row.status !== \"CLOSED\" && <Button title={row.maintenance&&row.adminResponse?\"Confirm resolved\":\"Close request\"} disabled={busy} onPress={() =>\n            Alert.alert(row.maintenance&&row.adminResponse?\"Confirm the repair is complete?\":\"Close this request?\", \"Your estate admin will no longer need to respond.\", [\n"
+      ]
+    ]
+  ],
   "mobile-resident/src/screens/HomeScreen.tsx": [
     "c0e8dc705c3f5e1de2e67a38c213ec7759b9f230f5a3684c6e49b1d0e422ae3f",
     [
@@ -239,6 +359,11 @@ const patch={
         43,
         2,
         "    }).then(sock=>{\n      if(!active){sock?.disconnect();return;}\n      sock?.on(\"notice:new\",refresh);sock?.on(\"connect\",refresh);\n      cleanup=()=>{sock?.off(\"notice:new\",refresh);sock?.off(\"connect\",refresh);sock?.disconnect();};\n    }).catch(()=>{});\n    return ()=>{active=false;cleanup?.();};\n"
+      ],
+      [
+        86,
+        1,
+        "          <Text style={s.actionT}>Jobs and maintenance</Text>\n"
       ],
       [
         94,
@@ -567,5 +692,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M40 Resident access and visitor pass management installed');
-RES40
+console.log('M41 Resident access and visitor pass management installed');
+RES41
