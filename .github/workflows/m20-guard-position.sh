@@ -6717,3 +6717,99 @@ function receiptHtml(p:any){
 }
 PASS89
 fi
+
+# M93 patrol desk
+node - "$target" <<'PATROL93'
+const fs=require('fs'),dir=process.argv[2]+'/apps/';
+const api=dir+'api/src/me/';
+function add(file,mark,text){
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes(mark))throw Error('Unexpected source '+file);
+ fs.writeFileSync(file,src.replace(mark,()=>text+mark));
+}
+add(api+'me.service.ts','  async gate(',"  async patrol93(u:AuthUser & {impersonatedBy?:string|null},draft?:{kind:string;label:string;detail:string;minutes:number}){\n    const e=requireEstate(u);\n    if(!u.userId||u.role!==\"ESTATE_ADMIN\"||u.impersonatedBy)throw new ForbiddenException();\n    return withTenant(e,async tx=>{\n      const actor=await tx.user.findFirst({where:{estateId:e,id:u.userId,role:\"ESTATE_ADMIN\",status:\"ACTIVE\",deletedAt:null},select:{id:true}});\n      if(!actor)throw new ForbiddenException();\n      if(draft){\n        const label=draft.label.trim(),detail=draft.detail.trim(),id=randomUUID();\n        if(draft.kind!==\"ROUND\"||!/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{1,79}$/.test(label)||detail.length<2)throw new BadRequestException(\"Use a checkpoint ID and instructions.\");\n        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${e}),hashtext(lower(${label})))`;\n        const added=await tx.$executeRaw`INSERT INTO nexus_gate(id,estate_id,owner_id,kind,label,detail,start_hour,end_hour,days,due)\n          SELECT ${id}::uuid,${e}::uuid,${u.userId}::uuid,'ROUND',${label},${detail},0,24,'1234567',now()+${draft.minutes}::int*interval '1 minute'\n          WHERE NOT EXISTS(SELECT 1 FROM nexus_gate WHERE estate_id=${e}::uuid AND kind='ROUND' AND NOT closed AND lower(label)=lower(${label})) ON CONFLICT DO NOTHING`;\n        if(!added)throw new ConflictException(\"This checkpoint already has an open round.\");\n        await tx.auditLog.create({data:{estateId:e,actorId:u.userId,actorRole:u.role,action:\"GATE_ROUND\",entityType:\"GateRecord\",entityId:id}});\n      }\n      const rows=await tx.$queryRaw<any[]>`SELECT id,label,detail,due,changed,closed,CASE WHEN closed THEN CASE WHEN changed>due THEN 'Late scan' ELSE 'On time' END WHEN due<now() THEN 'Overdue' WHEN due<=now()+interval '10 minutes' THEN 'Due soon' ELSE 'Scheduled' END AS state\n       FROM nexus_gate WHERE estate_id=${e}::uuid AND kind='ROUND' AND (NOT closed OR changed>=now()-interval '24 hours')\n       ORDER BY closed,CASE WHEN NOT closed THEN due END ASC,changed DESC`;\n      return {rows};\n    });\n  }\n");
+add(api+'me.controller.ts','  @Get("gate")',`
+  @Get("patrols") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  rounds93(@CurrentUser() u:AuthUser){return this.me.patrol93(u)}
+  @Post("patrols") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  schedule93(@CurrentUser() u:AuthUser,@Body() b:GateDraft){return this.me.patrol93(u,b)}
+`);
+const pkg=dir+'admin/package.json',p=JSON.parse(fs.readFileSync(pkg));
+p.dependencies["qrcode-generator"]="1.4.4";fs.writeFileSync(pkg,JSON.stringify(p,null,2));
+PATROL93
+for page in overview incident-map; do
+cat > "$target/apps/admin/app/$page/layout.tsx" <<'LAYOUT93'
+import Patrol93 from "@/components/Patrol93";
+export default function Monitoring({children}:{children:React.ReactNode}){return <><Patrol93/>{children}</>}
+LAYOUT93
+done
+cat > "$target/apps/admin/components/Patrol93.tsx" <<'FILE93'
+"use client";
+import {useEffect,useState,useRef} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+import "./patrol93.css";
+type Round={id:string;label:string;detail:string;due:string;changed:string;closed:boolean;state:string};
+const wat=(t:string|number)=>new Date(t).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})+" WAT";
+export default function Patrol93(){
+ const [rows,set]=useState<Round[]>([]),[stamp,time]=useState(0),[failure,fail]=useState(false),[note,say]=useState(""),[busy,wait]=useState(false);
+ const [label,L]=useState(""),[detail,D]=useState(""),[minutes,M]=useState("30"),[filter,F]=useState("Open"),[qr,Q]=useState<{name:string;img:string}|null>(null);
+ const dialog=useRef<HTMLDialogElement>(null),lock=useRef(false),mounted=useRef(false);
+ async function load(add=false){
+  if(lock.current||document.hidden||!isLoggedIn())return;
+  lock.current=true;wait(true);
+  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),15000);
+  try{
+   const body=add?JSON.stringify({kind:"ROUND",label:label.trim(),detail:detail.trim(),minutes:Number(minutes),start:0,end:24,days:"1234567"}):undefined;
+   const res=await api<{rows:Round[]}>("/me/patrols",{method:add?"POST":"GET",body,signal:ac.signal,cache:"no-store"});
+   if(!mounted.current)return;
+   set(res.rows);time(Date.now());fail(false);
+   if(add){say("Round scheduled. Print the checkpoint QR below.");L("");D("");F("Open")}
+  }catch(e){
+   if(!mounted.current)return;
+   if(add)say(String(e).includes("409:")?"There is already an open round here.":"Schedule not confirmed. Refresh and check before retrying.");
+   fail(true);if(/401:|403:/.test(String(e))){set([]);Q(null);dialog.current?.close()}
+  }finally{clearTimeout(timer);lock.current=false;wait(false)}
+ }
+ useEffect(()=>{mounted.current=true;const run=()=>void load();run();const id=setInterval(run,30000);document.addEventListener("visibilitychange",run);return()=>{mounted.current=false;clearInterval(id);document.removeEventListener("visibilitychange",run)}},[]);
+ const overdue=rows.filter(r=>r.state==="Overdue"),soon=rows.filter(r=>r.state==="Due soon");
+ const visible=rows.filter(r=>filter==="Open"?!r.closed:filter==="Completed"?r.closed:r.state===filter);
+ function printCode(r:Round){
+  if(!/^[ -~]+$/.test(r.label)){say("Use the original checkpoint QR for this label.");return}
+  const q=require("qrcode-generator")(0,"M");q.addData("NEXUS:"+r.label,"Byte");q.make();Q({name:r.label,img:q.createDataURL(8,40)})
+ }
+ return <div className="pt93">
+ <div className="strip93" data-warn={!!overdue.length||failure}>
+ <strong role={failure||overdue.length?"alert":"status"}>{failure?"Patrol updates unavailable":!stamp?"Checking patrols…":overdue.length?overdue.length+" overdue · "+overdue[0].label:"Patrols · "+soon.length+" due soon"}</strong>
+ <button onClick={()=>{dialog.current?.showModal();void load()}}>Patrol desk →</button></div>
+ <dialog ref={dialog} onClose={()=>{Q(null);say("")}} aria-label="Patrol desk">
+ <header><h2>Patrol desk</h2><button onClick={()=>dialog.current?.close()}>Close</button></header>
+ <p>{failure?"Refresh failed. Previous records may be outdated.":stamp?"Checked "+wat(stamp)+" · Every 30 seconds while visible":"Waiting for records"}</p>
+ <button disabled={busy} onClick={()=>load()}>Refresh</button>
+ {qr&&<section className="paper93"><h2>Oikus Nexus · Patrol checkpoint</h2><img alt="Checkpoint QR" src={qr.img}/><strong>{qr.name}</strong><p>Guard app → Patrols → Scan checkpoint</p><button onClick={()=>window.print()}>Print QR</button> <button onClick={()=>Q(null)}>Hide</button></section>}
+ <details><summary>Schedule a checkpoint</summary>
+ <form onSubmit={ev=>{ev.preventDefault();say("");if(detail.trim().length<2||label.trim().length<2){say("Enter a checkpoint ID and instructions.");return}void load(true)}}>
+ <label>Checkpoint ID<input required maxLength={80} pattern="[A-Za-z0-9][A-Za-z0-9 _.\-]{1,79}" placeholder="North gate" value={label} onChange={e=>L(e.target.value)}/></label>
+ <label>Instructions<input required maxLength={400} placeholder="Check lights and report faults" value={detail} onChange={e=>D(e.target.value)}/></label>
+ <label>Due in minutes<input required type="number" min="1" max="1440" value={minutes} onChange={e=>M(e.target.value)}/></label>
+ <button disabled={busy}>Schedule round</button></form></details>
+ <p role="status">{note}</p>
+ <nav>{["Open","Overdue","Due soon","Completed"].map(k=><button key={k} aria-pressed={filter===k} onClick={()=>F(k)}>{k}</button>)}</nav>
+ <p>Completed rounds cover 24 hours. A scan records a check-in, not proof of physical presence.</p>
+ {!visible.length&&!!stamp&&!failure&&<p>No matching patrols.</p>}
+ {visible.map(r=><article key={r.id}><strong>{r.label}</strong> <b data-warn={r.state==="Overdue"}>{r.state}</b><p>{r.detail}</p><p>Due {wat(r.due)}{r.closed?" · Scanned "+wat(r.changed):""}</p>
+ <button onClick={()=>{printCode(r);dialog.current?.scrollTo(0,0)}}>Checkpoint QR</button></article>)}
+ </dialog></div>
+}
+FILE93
+cat > "$target/apps/admin/components/patrol93.css" <<'FILE93'
+.pt93{color:#402219;background:#fff9f2}.strip93,.pt93 header,.pt93 nav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.strip93{padding:8px 4%;border-bottom:1px solid #e7cbba}.pt93 [data-warn=true]{background:#ffe2d6;color:#972619}
+.pt93 dialog{margin:auto;width:min(94vw,690px);max-height:88dvh;overflow:auto;border:none;border-radius:22px;padding:22px;background:#fff9f2;color:#402219}
+.pt93 dialog::backdrop{background:#29130999}.pt93 h2{font-size:23px;font-weight:800}.pt93 button{padding:10px 15px;border-radius:13px;background:#873520;color:white;font-weight:650}
+.pt93 button:active,.pt93 button[aria-pressed=false]{background:white;color:#532b1f;outline:1px solid #e7cbba}.pt93 button:disabled{opacity:.55}
+.pt93 p{margin:9px 0;font-size:14px}.pt93 details,.pt93 article,.paper93{padding:16px;border-radius:16px;margin:12px 0;background:white;border:1px solid #e7cbba;overflow-wrap:anywhere}
+.pt93 summary{cursor:pointer;font-weight:700}.pt93 input{width:100%;padding:10px;border:1px solid #d8b8a4;border-radius:10px;margin:6px 0 12px}.pt93 label{display:block;margin-top:10px}
+.pt93 b{display:inline-block;border-radius:10px;background:#f4e9da;padding:4px 9px;font-size:13px}.paper93{text-align:center}.paper93 img{width:min(100%,320px);margin:auto;image-rendering:pixelated}
+@media print{body:has(.paper93)>*:not(:has(.paper93)),.pt93:has(.paper93) .strip93,.pt93 dialog:has(.paper93)>*:not(.paper93),.paper93 button{display:none!important}.pt93 dialog:has(.paper93){position:static;max-height:none;overflow:visible}.pt93 dialog::backdrop{background:white}}
+FILE93
