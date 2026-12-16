@@ -203,8 +203,8 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M47: Resident access and visitor pass management setup and sign-in
-node - "$target" <<'RES47'
+# M48: Nexus dashboards and resident services setup and sign-in
+node - "$target" <<'RES48'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
   "mobile-guard/src/screens/HomeScreen.tsx": [
@@ -213,7 +213,7 @@ const patch={
       [
         1,
         1,
-        "import { api } from \"../api\";\nimport { Alert, TextInput, View, Text, TouchableOpacity, StyleSheet, ScrollView, Image } from \"react-native\";\n"
+        "import { api } from \"../api\";\nimport { Alert, TextInput, View, Text, TouchableOpacity, StyleSheet, ScrollView } from \"react-native\";\n"
       ],
       [
         13,
@@ -221,14 +221,34 @@ const patch={
         "  | { kind: \"parcels\" }\n"
       ],
       [
-        23,
-        0,
-        "  { kind:\"parcels\",title:\"Parcel desk\",detail:\"Log deliveries and record collection\",marker:\"04\" },\n"
+        21,
+        1,
+        "\n"
+      ],
+      [
+        25,
+        1,
+        "  { kind: \"visitors\", title: \"Inside now\", detail: \"View guests and record departures\", marker: \"03\" },\n  { kind:\"parcels\",title:\"Parcel desk\",detail:\"Log deliveries and record collection\",marker:\"04\" },\n"
       ],
       [
         48,
         0,
         "  if(screen.kind===\"parcels\")return <Parcels back={()=>setScreen({kind:\"home\"})}/>;\n"
+      ],
+      [
+        66,
+        15,
+        "\n      <View style={{backgroundColor:\"#422A27\",borderRadius:14,padding:16,marginBottom:12}}>\n        <Text style={s.kicker}>GATE DESK</Text>\n        <Text accessibilityLiveRegion=\"polite\" style={{color:\"white\",fontSize:16,fontWeight:\"700\"}}>{online?\"Online\":\"Offline\"} \u00b7 {pending} pending \u00b7 {failed} failed</Text>\n        {!online&&<Text style={{color:\"white\"}}>Parcel updates need a connection.</Text>}\n"
+      ],
+      [
+        82,
+        1,
+        ""
+      ],
+      [
+        111,
+        0,
+        "      <Text style={s.section}>Duty status</Text>\n      <GuardPosition />\n"
       ],
       [
         153,
@@ -273,7 +293,12 @@ const patch={
       [
         31,
         0,
-        "        <MarketReview/><Facilities/><PollPanel/>\n"
+        "        <section className=\"mb-5 bg-white rounded-lg border p-4\">\n          <h2 className=\"text-lg font-semibold mb-3\">Estate services</h2>\n          <Facilities/><PollPanel/><MarketReview/>\n        </section>\n        <h2 className=\"font-semibold text-lg\">Households and billing</h2>\n        <p className=\"text-sm mb-3\">Find an active resident to manage linked units, guest pass permissions and estate dues.</p>\n"
+      ],
+      [
+        33,
+        1,
+        "        <div className=\"bg-white border rounded-lg overflow-x-auto\">\n"
       ],
       [
         46,
@@ -413,7 +438,7 @@ const patch={
       [
         0,
         2,
-        "import { useState, useEffect, useRef } from \"react\";\nimport { Linking, AppState, Alert, TextInput, View, Text, TouchableOpacity, StyleSheet, ScrollView } from \"react-native\";\n"
+        "import { useState, useEffect, useRef } from \"react\";\nimport { useWindowDimensions, Linking, AppState, Alert, TextInput, View, Text, TouchableOpacity, StyleSheet, ScrollView } from \"react-native\";\n"
       ],
       [
         3,
@@ -429,6 +454,16 @@ const patch={
         20,
         0,
         "  | { kind: \"spaces\" }\n  | { kind: \"polls\" }\n  | { kind: \"profile\" }\n  | { kind: \"dues\" }\n"
+      ],
+      [
+        24,
+        0,
+        "const destinations=[\n [\"create-pass\",\"Guest passes\",\"Create, resend or cancel\",\"Gate\"],\n [\"parcels\",\"My parcels\",\"Deliveries and pickup\",\"Gate\"],\n [\"report-issue\",\"Report incident\",\"Security and safety\",\"Gate\"],\n [\"service-requests\",\"Jobs & repairs\",\"Services and complaints\",\"Services\"],\n [\"spaces\",\"Facilities\",\"Reserve a time\",\"Services\"],\n [\"dues\",\"Estate dues\",\"Charges and receipts\",\"Services\"],\n [\"community\",\"Community\",\"Neighbourhood feed\",\"Community\"],\n [\"polls\",\"Estate polls\",\"Vote and view results\",\"Community\"],\n [\"market\",\"Marketplace\",\"Buy, sell or give away\",\"Community\"],\n [\"profile\",\"My household\",\"Profile and linked units\",\"Account\"],\n [\"telegram\",\"Telegram\",\"Connect your account\",\"Account\"]\n] as const;\n"
+      ],
+      [
+        25,
+        0,
+        "  const [tab,switchTab]=useState(\"Home\");\n  const [term,searchFor]=useState(\"\");\n  const {width,fontScale}=useWindowDimensions();\n  const compact=width<360||fontScale>1.25;\n"
       ],
       [
         28,
@@ -461,19 +496,39 @@ const patch={
         "  if(screen.kind===\"market\")return <Market phone={me?.phoneE164} back={()=>setScreen({kind:\"home\"})}/>;\n  if(screen.kind===\"parcels\")return <Parcels back={()=>setScreen({kind:\"home\"})}/>;\n"
       ],
       [
-        86,
-        1,
-        "          <Text style={s.actionT}>Jobs and maintenance</Text>\n"
+        64,
+        0,
+        "  const urgent=notices.find(n=>!n.read&&n.priority===\"EMERGENCY\");\n  const menu=destinations.filter(x=>(x[0]!==\"dues\"||me?.role===\"RESIDENT\")&&x.slice(1).join(\" \").toLowerCase().includes(term.trim().toLowerCase()));\n  const tile=(x:typeof destinations[number])=><TouchableOpacity key={x[0]} accessibilityRole=\"button\" accessibilityLabel={x[1]} accessibilityHint={x[2]}\n    style={{width:compact?\"100%\":\"48%\",backgroundColor:x[0]===\"create-pass\"?\"#F5B84A\":\"#203E58\",borderRadius:14,padding:14,minHeight:84,justifyContent:\"center\"}}\n    onPress={()=>setScreen({kind:x[0]})}>\n    <Text style={{fontSize:16,fontWeight:\"700\",color:x[0]===\"create-pass\"?\"#102C42\":\"white\"}}>{x[1]}</Text>\n    <Text style={{fontSize:13,marginTop:5,color:x[0]===\"create-pass\"?\"#3D341D\":\"#CCDCE9\"}}>{x[2]}</Text></TouchableOpacity>;\n"
       ],
       [
-        94,
+        66,
         3,
-        "        <TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"profile\"})}><Text style={s.actionT}>My profile and household</Text></TouchableOpacity>\n        {me?.role===\"RESIDENT\"&&<TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"dues\"})}><Text style={s.actionT}>Estate dues and receipts</Text></TouchableOpacity>}\n        <TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"polls\"})}><Text style={s.actionT}>Estate polls</Text></TouchableOpacity>\n        <TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"spaces\"})}><Text style={s.actionT}>Book a facility</Text></TouchableOpacity>\n        <TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"parcels\"})}><Text style={s.actionT}>My parcels</Text></TouchableOpacity>\n        <TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"market\"})}><Text style={s.actionT}>Resident marketplace</Text></TouchableOpacity>\n        <Text style={s.sec}>Estate announcements \u00b7 {unread} unread</Text>\n        <View style={{flexDirection:\"row\",flexWrap:\"wrap\"}}>\n          {[\"All\",\"Unread\",\"Important\",\"Emergency\"].map(f=><TouchableOpacity key={f} style={{padding:10}} onPress={()=>{filterBy(f);expand(\"\");}}>\n            <Text style={{color:filter===f?\"#F5A623\":\"white\"}}>{f}</Text>\n          </TouchableOpacity>)}\n          <TouchableOpacity onPress={refresh} style={{padding:10}}><Text style={s.nt}>Refresh</Text></TouchableOpacity>\n        </View>\n        {!!status&&<Text style={s.muted}>{status}</Text>}\n        {!status&&!visible.length&&<Text style={s.muted}>No matching announcements.</Text>}\n        {visible.map(n=><View key={n.id} style={s.notice}>\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{expanded:expanded===n.id}} onPress={()=>expand(expanded===n.id?\"\":n.id)}>\n            <Text style={{color:n.priority===\"EMERGENCY\"?\"#ffaaa1\":\"#cbd5e1\"}}>{n.read?\"\":\"Unread \u00b7 \"}{n.priority} \u00b7 {new Date(n.sentAt).toLocaleString()}</Text>\n"
+        "      <View style={[s.h,{marginBottom:4}]}>\n        <TouchableOpacity style={{flex:1}} onPress={()=>setScreen({kind:\"profile\"})}><Text style={s.nt}>NEXUS   /   RESIDENT</Text>\n        <Text numberOfLines={1} style={s.hello}>Hi {me?.name ?? \"\u2026\"}</Text></TouchableOpacity>\n        <TouchableOpacity style={{padding:12}} onPress={onLogout}><Text style={s.lo}>Sign out</Text></TouchableOpacity>\n"
       ],
       [
-        98,
-        4,
-        "            <Text style={s.nb} numberOfLines={expanded===n.id?undefined:3}>{n.body}</Text>\n            <Text style={[s.nt,{paddingVertical:10}]}>{expanded===n.id?\"Collapse\":\"Read full notice\"}</Text>\n          </TouchableOpacity>\n          {expanded===n.id&&!n.read&&<TouchableOpacity disabled={!!saving} style={s.actionBtn} onPress={()=>mark(n.id)}>\n            <Text style={s.actionT}>{saving===n.id?\"Saving\u2026\":\"Mark as read\"}</Text>\n          </TouchableOpacity>}\n        </View>)}\n"
+        70,
+        2,
+        "      <View style={{flexDirection:\"row\",marginVertical:8}}>\n        {[\"Home\",\"Services\",\"Notices\"].map(t=><TouchableOpacity key={t} accessibilityRole=\"tab\" accessibilityState={{selected:tab===t}}\n          style={{flex:1,paddingVertical:12,borderBottomWidth:2,borderColor:t===tab?\"#F5B84A\":\"#34516A\"}} onPress={()=>{switchTab(t);searchFor(\"\");filterBy(\"All\");expand(\"\");}}>\n          <Text style={{textAlign:\"center\",fontWeight:\"700\",color:t===tab?\"#F5B84A\":\"white\"}}>{t}{t===\"Notices\"&&unread?\" (\"+unread+\")\":\"\"}</Text></TouchableOpacity>)}\n      </View>\n      <ScrollView key={tab} style={{flex:1}} keyboardShouldPersistTaps=\"handled\" contentContainerStyle={{paddingBottom:24}}>\n"
+      ],
+      [
+        77,
+        3,
+        "        {urgent&&tab!==\"Notices\"&&<TouchableOpacity style={[s.alert,{backgroundColor:\"#842338\"}]} onPress={()=>{switchTab(\"Notices\");filterBy(\"Emergency\");expand(urgent.id);}}>\n          <Text style={s.actionT}>Emergency notice \u00b7 {urgent.title}</Text></TouchableOpacity>}\n        {tab===\"Home\"&&<>\n          <Text style={s.sec}>Quick actions</Text>\n          <View style={s.grid}>{destinations.slice(0,4).map(tile)}</View>\n          <TouchableOpacity style={[s.actionBtn,{marginVertical:14}]} onPress={()=>switchTab(\"Services\")}><Text style={s.nt}>Browse all services \u2192</Text></TouchableOpacity>\n          <Text style={s.sec}>Latest announcement</Text>\n          {status?<Text style={s.nb}>{status}</Text>:notices.length?<TouchableOpacity style={s.notice} onPress={()=>{switchTab(\"Notices\");filterBy(\"All\");expand(notices[0].id);}}>\n            <Text style={s.nt}>{notices[0].title}</Text><Text numberOfLines={2} style={s.nb}>{notices[0].body}</Text></TouchableOpacity>:<Text style={s.nb}>No announcements yet.</Text>}\n        </>}\n        {tab===\"Services\"&&<>\n          <TextInput accessibilityLabel=\"Search services\" placeholder=\"Search services\" value={term} onChangeText={searchFor} style={{backgroundColor:\"white\",borderRadius:12,padding:12,marginBottom:14}}/>\n          {[\"Gate\",\"Services\",\"Community\",\"Account\"].map(group=>{\n            const cards=menu.filter(x=>x[3]===group);\n            return cards.length?<View key={group} style={{marginBottom:18}}><Text style={s.sec}>{group}</Text><View style={s.grid}>{cards.map(tile)}</View></View>:null;\n          })}\n          {!menu.length&&<Text style={s.nb}>No matching services. Try another word.</Text>}\n        </>}\n        {tab===\"Notices\"&&<>\n        <Text style={s.sec}>Estate announcements \u00b7 {unread} unread</Text>\n        <View style={{flexDirection:\"row\",flexWrap:\"wrap\"}}>\n          {[\"All\",\"Unread\",\"Important\",\"Emergency\"].map(f=><TouchableOpacity key={f} style={{padding:10}} onPress={()=>{filterBy(f);expand(\"\");}}>\n            <Text style={{color:filter===f?\"#F5A623\":\"white\"}}>{f}</Text>\n          </TouchableOpacity>)}\n          <TouchableOpacity onPress={refresh} style={{padding:10}}><Text style={s.nt}>Refresh</Text></TouchableOpacity>\n        </View>\n        {!!status&&<Text style={s.muted}>{status}</Text>}\n        {!status&&!visible.length&&<Text style={s.muted}>No matching announcements.</Text>}\n        {visible.map(n=><View key={n.id} style={s.notice}>\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{expanded:expanded===n.id}} onPress={()=>expand(expanded===n.id?\"\":n.id)}>\n            <Text style={{color:n.priority===\"EMERGENCY\"?\"#ffaaa1\":\"#cbd5e1\"}}>{n.read?\"\":\"Unread \u00b7 \"}{n.priority} \u00b7 {new Date(n.sentAt).toLocaleString()}</Text>\n            <Text style={s.nt}>{n.title}</Text>\n            <Text style={s.nb} numberOfLines={expanded===n.id?undefined:3}>{n.body}</Text>\n            <Text style={[s.nt,{paddingVertical:10}]}>{expanded===n.id?\"Collapse\":\"Read full notice\"}</Text>\n"
+      ],
+      [
+        81,
+        21,
+        "          {expanded===n.id&&!n.read&&<TouchableOpacity disabled={!!saving} style={s.actionBtn} onPress={()=>mark(n.id)}>\n            <Text style={s.actionT}>{saving===n.id?\"Saving\u2026\":\"Mark as read\"}</Text>\n          </TouchableOpacity>}\n        </View>)}\n        </>}\n"
+      ],
+      [
+        104,
+        0,
+        "        <TouchableOpacity accessibilityRole=\"button\" style={[s.actionBtn,{flex:1,justifyContent:\"center\"}]} onPress={()=>setScreen({kind:\"emergency\"})}><Text style={[s.actionT,{textAlign:\"center\"}]}>Emergency services</Text></TouchableOpacity>\n"
+      ],
+      [
+        127,
+        3,
+        "  grid:{flexDirection:\"row\",flexWrap:\"wrap\",justifyContent:\"space-between\",rowGap:10},\n  panicWrap: { flexDirection:\"row\",gap:10,paddingTop:10,paddingBottom:24 },\n  panic: {flex:1,justifyContent:\"center\", backgroundColor: \"#B71D33\", paddingVertical: 16, borderRadius: 100, alignItems: \"center\" },\n  panicT: { color: \"#fff\", fontSize: 20, fontWeight: \"900\", letterSpacing: 1 }\n"
       ],
       [
         131,
@@ -792,5 +847,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M47 Resident access and visitor pass management installed');
-RES47
+console.log('M48 Nexus dashboards and resident services installed');
+RES48
