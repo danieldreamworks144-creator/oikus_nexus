@@ -501,8 +501,126 @@ SPONSORS
 node "$sponsors/apply.cjs" "$target"
 rm -rf -- "$sponsors"
 
-# M91 Estate command centre, includes M90
-cat > "$target/apps/admin/app/overview/page.tsx" <<'ADMIN91'
+# M92 Estate command centre, includes M90 and M91
+cat > "$target/apps/admin/app/incident-map/Editor92.tsx" <<'ADMIN92'
+"use client";
+import {useEffect,useState,useMemo} from "react";
+import World from "./World";
+import {api,errorMessage} from "@/lib/api";
+type P=[number,number];type B=[number,number,number,number];
+type F={id:string;kind:string;label:string;heightM?:number;geometry:{type:"Point";coordinates:P}|{type:"LineString";coordinates:P[]}|{type:"Polygon";coordinates:[P[]]}};
+type Plan={features:F[];bounds:B};
+const tools=["Boundary","Road","Building","Gate","Security post","Facility"];
+const noop=()=>{};
+const vertices=(f:F):P[]=>f.geometry.type==="Point"?[f.geometry.coordinates]:f.geometry.type==="LineString"?f.geometry.coordinates:f.geometry.coordinates[0];
+function encode(rows:F[]){return JSON.stringify({type:"FeatureCollection",features:rows.map(({geometry,id,...properties})=>({type:"Feature",geometry,properties}))})}
+function saveFile(rows:F[]){
+ const url=URL.createObjectURL(new Blob([encode(rows)],{type:"application/geo+json"}));
+ const a=document.createElement("a");a.href=url;a.download="nexus-plan-"+Date.now()+".geojson";a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+function extent(rows:F[]):B{
+ const all=rows.flatMap(vertices),x=all.map(p=>p[0]),y=all.map(p=>p[1]);
+ return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)]
+}
+function valid(b:B){
+ const [w,s,e,n]=b;return b.every(Number.isFinite)&&w>=-180&&e<=180&&s>=-80&&n<=80&&w<e&&s<n&&e-w<=.25&&n-s<=.25
+}
+function simple(p:P[]){
+ const cross=(a:P,b:P,c:P)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ let area=0;
+ for(let i=0;i<p.length;i++){
+  const a=p[i],b=p[(i+1)%p.length];area+=cross(p[0],a,b);
+  for(let j=i+2;j<p.length;j++){
+   if(!i&&j===p.length-1)continue;
+   const c=p[j],d=p[(j+1)%p.length];
+   if([0,1].some(k=>Math.max(a[k],b[k])<Math.min(c[k],d[k])||Math.max(c[k],d[k])<Math.min(a[k],b[k])))continue;
+   if(cross(a,b,c)*cross(a,b,d)<=0&&cross(c,d,a)*cross(c,d,b)<=0)return false;
+  }
+ }
+ return Math.abs(area)>=1e-14;
+}
+function initial(plan?:Plan):B|undefined{
+ if(!plan)return;
+ const [w,s,e,n]=plan.bounds,dx=Math.max(.0003,(e-w)*.12),dy=Math.max(.0003,(n-s)*.12);
+ const b:B=[w-dx,s-dy,e+dx,n+dy];return valid(b)?b:valid(plan.bounds)?plan.bounds:undefined
+}
+export default function Editor92({plan,version,done,close}:{plan?:Plan;version?:string;done:()=>void;close:()=>void}){
+ const [origin]=useState(()=>({plan,version})),[rows,set]=useState<F[]>(plan?.features??[]),[past,remember]=useState<F[][]>([]);
+ const [bounds,zoom]=useState<B|undefined>(()=>initial(plan)),[inputs,change]=useState(()=>initial(plan)?.map(x=>x.toFixed(7))??["","","",""]);
+ const [tool,pick]=useState("Boundary"),[name,label]=useState(""),[height,rise]=useState(""),[points,plot]=useState<P[]>([]);
+ const [msg,say]=useState(""),[image,trace]=useState(""),[busy,wait]=useState(false),[preview,view]=useState(false);
+ useEffect(()=>()=>{if(image)URL.revokeObjectURL(image)},[image]);
+ const dirty=rows!==origin.plan?.features&&(!!origin.plan||rows.length>0)||!!points.length;
+ useEffect(()=>{if(!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn)},[dirty]);
+ const pin=["Gate","Security post","Facility"].includes(tool),poly=tool==="Boundary"||tool==="Building";
+ function commit(next:F[]){remember(p=>[...p.slice(-29),rows]);set(next);say("");view(false)}
+ function add(){
+  if(!name.trim())return say("Give this feature a name.");
+  if(points.length<(pin?1:poly?3:2))return say("Add more points before finishing.");
+  if(poly&&!simple(points))return say("Use a closed outline that covers an area and does not cross itself.");
+  const title=(tool==="Boundary"?"Boundary: ":tool==="Security post"?"Post: ":"")+name.trim();
+  if(rows.some(f=>f.label.toLowerCase()===title.toLowerCase()))return say("Choose a unique name so reports can match the right landmark.");
+  if(tool==="Building"&&height&&!(+height>=1&&+height<=300))return say("Height must be 1 to 300 metres or blank.");
+  const f:F={id:"draft-"+Date.now(),label:title,kind:tool==="Boundary"||tool==="Security post"?"facility":tool.toLowerCase(),
+   ...(tool==="Building"&&height?{heightM:+height}:{}),geometry:pin?{type:"Point",coordinates:points[0]}:poly?{type:"Polygon",coordinates:[[...points,points[0]]]}:{type:"LineString",coordinates:points}};
+  const next=[...rows,f],b=extent(next);
+  if(next.length>250||next.flatMap(vertices).length>2500||new Blob([encode(next)]).size>90000||b[2]-b[0]>.25||b[3]-b[1]>.25)return say("Plan exceeds the estate map limits. Simplify your outline.");
+  commit(next);plot([]);label("");rise("");
+ }
+ async function publish(){
+  if(!rows.length||points.length||busy||version!==origin.version)return;
+  if(!confirm("Save "+rows.length+" features as the estate plan? This replaces the current map. Confirm the coordinates are correct."))return;
+  wait(true);
+  try{
+   const current=await api<{plan:{updatedAt:string}|null}>("/incident-map?page=1",{cache:"no-store"});
+   if(current.plan?.updatedAt!==origin.version)return say("The saved plan changed. Export your draft and reopen the editor.");
+   await api("/incident-map/plan",{method:"PUT",body:encode(rows)});done()
+  }catch(e){say(errorMessage(e))}finally{wait(false)}
+ }
+ const model=useMemo(()=>({features:rows,bounds:extent(rows)}),[rows]);
+ const [w,s,e,n]=bounds??[0,0,1,1];
+ function xy([x,y]:P){return [(x-w)/(e-w)*900,(n-y)/(n-s)*540]}
+ const line=(p:P[])=>p.map(pt=>xy(pt).join(",")).join(" ");
+ return <section className="draw92"><fieldset disabled={busy}>
+ <header><h2>Estate plan studio</h2><button onClick={()=>{if(!dirty||confirm("Discard unsaved changes?"))close()}}>Close</button></header>
+ <p>Draft · {rows.length} / 250 features. Use a north-up survey with known WGS84 edges. The drawing fits this frame, not a distance scale.</p>
+ <details open={!bounds}><summary>Map bounds and survey image</summary>
+ <div>{["West longitude","South latitude","East longitude","North latitude"].map((t,i)=><label key={t}>{t}<input type="number" step="any" value={inputs[i]} onChange={ev=>change(inputs.map((v,k)=>i===k?ev.target.value:v))}/></label>)}
+ <button onClick={()=>{const b=inputs.map(Number) as B;if(inputs.some(x=>!x.trim())||!valid(b))return say("Enter valid west, south, east and north edges, no more than 0.25° apart.");zoom(b);say("")}}>Apply bounds</button></div>
+ <label>Optional PNG or JPEG · stays on this device<input type="file" accept="image/png,image/jpeg" onChange={ev=>{const f=ev.target.files?.[0];if(f&&f.size>12000000)return say("Use an image under 12 MB.");trace(f?URL.createObjectURL(f):"")}}/></label>
+ {image&&<button onClick={()=>trace("")}>Remove image</button>}
+ </details>
+ {bounds&&!preview&&<>
+ <div>{tools.map(t=><button key={t} aria-pressed={t===tool} onClick={()=>{if(t===tool)return;if(t!==tool&&points.length&&!confirm("Clear the unfinished shape?"))return;pick(t);plot([]);say("")}}>{t}</button>)}</div>
+ <div><label>Feature name<input maxLength={68} value={name} placeholder={tool==="Gate"?"Main gate":"Name on plan"} onChange={ev=>label(ev.target.value)}/></label>
+ {tool==="Building"&&<label>Height (m) <input type="number" min="1" max="300" placeholder="Optional" value={height} onChange={ev=>rise(ev.target.value)}/></label>}</div>
+ <p>{pin?"Tap to place or move the marker.":poly?"Tap corners in order. Finish closes the outline.":"Tap along the road in order."} {points.length} points · North ↑</p>
+ <svg aria-label="Draw on estate plan" viewBox="0 0 900 540" onClick={ev=>{
+ if(busy)return;const r=ev.currentTarget.getBoundingClientRect(),p:P=[+(w+(ev.clientX-r.left)/r.width*(e-w)).toFixed(7),+(n-(ev.clientY-r.top)/r.height*(n-s)).toFixed(7)];
+ if(points.length>=2499)return say("Point limit reached.");
+ if(pin)plot([p]);else if(!points.some(q=>q[0]===p[0]&&q[1]===p[1]))plot([...points,p]);say("");
+ }}>
+ {image&&<image href={image} width="900" height="540" preserveAspectRatio="none" opacity=".72"/>}
+ {rows.map(f=>{const v=vertices(f),[x,y]=xy(v[0]),edge=f.kind==="facility"&&f.label.startsWith("Boundary: ");return <g key={f.id}>
+ {v.length===1?<circle cx={x} cy={y} r="8" fill={f.kind==="gate"?"#a43e22":"#146a56"}/>:<polyline points={line(v)} fill={f.geometry.type==="Polygon"&&!edge?"#e1ad86":"none"} stroke={edge?"#12785e":"#694636"} strokeWidth={f.kind==="road"?7:3} strokeDasharray={edge?"9 5":undefined}/>}
+ <text x={x+6} y={y-10} fontSize="16" stroke="white" strokeWidth="4" paintOrder="stroke">{f.label}</text></g>})}
+ <polyline points={line(points)} stroke="#ad321b" fill="none" strokeWidth="4"/>
+ {points.map((p,i)=><circle key={i} cx={xy(p)[0]} cy={xy(p)[1]} r="6" stroke="white" strokeWidth="2" fill="#a23720"/>)}
+ </svg>
+ <div><button disabled={!points.length&&!past.length} onClick={()=>{if(points.length)plot(points.slice(0,-1));else if(past.length){set(past[past.length-1]);remember(past.slice(0,-1))}say("")}}>Undo</button>
+ <button disabled={!points.length} onClick={()=>plot([])}>Clear points</button><button className="main92" onClick={add}>Finish {tool.toLowerCase()}</button></div></>}
+ {preview&&<World plan={model} pins={[]} open={noop}/>}
+ {msg&&<p role="alert">{msg}</p>}
+ {origin.version!==version&&<p role="alert">Plan changed. Export this draft and reopen the editor.</p>}
+ <details><summary>Manage features ({rows.length})</summary>{rows.map((f,i)=><div key={f.id}>{f.label} · {f.kind}<button onClick={()=>commit(rows.filter((_,j)=>i!==j))}>Remove</button></div>)}</details>
+ <div><button disabled={!rows.length||!!points.length} onClick={()=>view(!preview)}>{preview?"Back to drawing":"Preview in 3D"}</button>
+ <button disabled={!rows.length||!!points.length} onClick={()=>saveFile(rows)}>Export draft</button>
+ {origin.plan&&<button onClick={()=>saveFile(origin.plan!.features)}>Backup original</button>}
+ <button className="main92" disabled={!rows.length||!!points.length||origin.version!==version||!dirty} onClick={publish}>{busy?"Saving…":"Save estate plan"}</button></div>
+ </fieldset></section>
+}
+ADMIN92
+cat > "$target/apps/admin/app/overview/page.tsx" <<'ADMIN92'
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -724,8 +842,8 @@ export default function OverviewPage() {
     </div>
   );
 }
-ADMIN91
-cat > "$target/apps/admin/app/incident-map/page.tsx" <<'ADMIN91'
+ADMIN92
+cat > "$target/apps/admin/app/incident-map/page.tsx" <<'ADMIN92'
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -736,6 +854,7 @@ import IncidentActions from "./IncidentActions";
 import Contacts from "./Contacts";
 import Response from "./Response";
 import Replay from "./Replay";
+import Editor92 from "./Editor92";
 import Gate91 from "./Gate91";
 import World from "./World";
 import Sidebar from "@/components/Sidebar";
@@ -865,6 +984,7 @@ function MapView({ plan, rows, selected, onSelect, positions }: { positions: Pos
             const g = feature.geometry;
             const title = <title>{feature.label} ({feature.kind})</title>;
             if (g.type === "LineString") return <polyline key={feature.id} points={points(g.coordinates)} stroke="#a0aec0" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" fill="none">{title}</polyline>;
+            if (g.type==="Polygon"&&feature.kind==="facility"&&feature.label.startsWith("Boundary: "))return <polygon key={feature.id} points={points(g.coordinates[0])} stroke="#13755d" strokeWidth="3" strokeDasharray="8 5" fill="none">{title}</polygon>;
             if (g.type === "Polygon") {
               const ring = g.coordinates[0];
               const h = tilted ? feature.heightM ?? 0 : 0;
@@ -915,6 +1035,7 @@ function MapView({ plan, rows, selected, onSelect, positions }: { positions: Pos
 }
 
 export default function IncidentMapPage() {
+  const [studio,edit]=useState(false);
   const [world,setWorld]=useState(false);
   const [reports90,reports]=useState(true),[guards90,guards]=useState(true);
   const router = useRouter();
@@ -1004,19 +1125,21 @@ export default function IncidentMapPage() {
         <p className="text-sm">Incident list · checks every 30 seconds while visible · {lastSync?"Last updated "+lastSync:"Waiting for data"}</p>
         {arrival&&<div role="status" className="rounded bg-amber p-3">{arrival} <button className="underline" onClick={()=>notify("")}>Dismiss</button></div>}
 
+        {data&&!studio&&<button className="go90" disabled={uploading} onClick={()=>edit(true)}>Draw or edit estate plan</button>}
+        {studio&&<Editor92 plan={plan} version={data?.plan?.updatedAt} close={()=>edit(false)} done={()=>{edit(false);setNote("Estate plan saved.");setRevision(x=>x+1)}}/>}
         <p>Open incidents in your estate. Device estimates and landmark matches can be imprecise.</p>
         <div className="flex flex-wrap gap-3 items-center">
           <label className="border rounded px-3 py-2">
             Import verified GeoJSON plan
-            <input type="file" accept=".geojson,.json,application/geo+json,application/json" disabled={uploading || !data} className="block"
+            <input type="file" accept=".geojson,.json,application/geo+json,application/json" disabled={studio || uploading || !data} className="block"
               onChange={(e) => { void importPlan(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
-          <button className="border rounded px-3 py-2" disabled={uploading} onClick={() => setRevision((v) => v + 1)}>Refresh</button>
+          <button className="border rounded px-3 py-2" disabled={studio||uploading} onClick={() => setRevision((v) => v + 1)}>Refresh</button>
         </div>
         {error && <p role="alert">{error}</p>}
         {note && <p role="status">{note}</p>}
         {!data && !error && <p>Loading estate map…</p>}
-        {data && !plan && <p className="border rounded p-4">Import your estate’s verified plan to plot reports. You can still review them below.</p>}
+        {data && !plan && <p className="border rounded p-4">Draw or import your verified estate plan to plot reports. You can still review them below.</p>}
         <section className="border rounded p-4 space-y-2">
           <h2 className="font-bold">Guard check-ins ({positions.length})</h2>
           <p>{status}</p>
@@ -1078,8 +1201,8 @@ export default function IncidentMapPage() {
     </div>
   );
 }
-ADMIN91
-cat > "$target/apps/admin/app/incident-map/viewer.js" <<'ADMIN91'
+ADMIN92
+cat > "$target/apps/admin/app/incident-map/viewer.js" <<'ADMIN92'
 import * as T from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 export function mount(root,plan,onIncident){
@@ -1149,6 +1272,11 @@ export function mount(root,plan,onIncident){
      }
    }else if(g.type==='Polygon'){
      const ps=g.coordinates[0].map(point);
+     if(f.kind==='facility'&&f.label.startsWith('Boundary: ')){
+       const edge=new T.BufferGeometry().setFromPoints(ps.map(([x,z])=>new T.Vector3(x,.36,z)));
+       if(!materials.has('boundary'))materials.set('boundary',new T.LineBasicMaterial({color:0x00674b}));
+       scene.add(new T.Line(edge,materials.get('boundary')));continue;
+     }
      const shape=new T.Shape(ps.map(([x,z])=>new T.Vector2(x,-z)));
      const h=f.heightM||.25;
      const geo=new T.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false});
@@ -1159,7 +1287,8 @@ export function mount(root,plan,onIncident){
      const item={body,center,span,f,h};buildings.push(item);if(f.kind==="gate")gates.push(item);targets.push(body);body.userData.item=item;
      sel.add(new Option(f.label,String(buildings.length-1)));
    }else{
-     const [x,z]=point(g.coordinates);const body=box(x,1.6,z,3,3.2,3,0x116957);
+     const [x,z]=point(g.coordinates);const body=box(x,1.6,z,3,3.2,3,f.kind==='gate'?0x116957:0xad4728);
+     if(f.kind==='facility'&&f.label.startsWith('Post: '))box(x,3.4,z,4,.42,4,0x512719);
      body.userData.item={body,center:body.position.clone(),span:15,f,h:3};targets.push(body);if(f.kind==="gate")gates.push(body.userData.item);
    }
  }
@@ -1279,8 +1408,8 @@ export function mount(root,plan,onIncident){
  }
  return {update,dispose};
 }
-ADMIN91
-cat > "$target/apps/admin/app/incident-map/Gate91.tsx" <<'ADMIN91'
+ADMIN92
+cat > "$target/apps/admin/app/incident-map/Gate91.tsx" <<'ADMIN92'
 "use client";
 import {useEffect,useState} from "react";
 import {api} from "@/lib/api";
@@ -1330,8 +1459,8 @@ export default function Gate91(){
  <p>Events play in order, not at actual speed. No vehicle locations or camera footage.</p>
  </section>
 }
-ADMIN91
-cat > "$target/apps/admin/components/Sidebar.tsx" <<'ADMIN91'
+ADMIN92
+cat > "$target/apps/admin/components/Sidebar.tsx" <<'ADMIN92'
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -1367,8 +1496,8 @@ export default function Sidebar() {
     </aside>
   );
 }
-ADMIN91
-cat > "$target/apps/admin/app/globals.css" <<'ADMIN91'
+ADMIN92
+cat > "$target/apps/admin/app/globals.css" <<'ADMIN92'
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -1528,4 +1657,12 @@ main :is(section,article) label{font-weight:600}
 .gate91 p{font-size:13px;margin:9px 0;color:#704b3b}.event91{background:#422319;border-radius:14px;padding:16px;color:white}.event91 span{color:#ffe0c7;font-size:14px}
 .gate91 input{accent-color:#963e24}.gate91 input[type=range]{width:100%;margin:16px 0}.gate91 footer{justify-content:flex-start}
 .gate91 button{background:#943b23;color:white;border-radius:12px;padding:11px 16px}.gate91 button:disabled{opacity:.48}.gate91 button:active{background:white;color:#402219}
-ADMIN91
+
+.draw92 fieldset{min-width:0}.draw92 header,.draw92 fieldset>div:not(.nxworld),.draw92 details>div{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:12px 0}
+.draw92 header{justify-content:space-between}.draw92 h2{font-size:22px;font-weight:800}.draw92 summary{cursor:pointer;font-weight:700;padding:10px 0;color:#80331f}
+.draw92 label{display:grid;gap:4px;font-size:14px;font-weight:600;max-width:100%}.draw92 input{padding:9px;border:1px solid #d9bdac;border-radius:10px;min-width:0;max-width:100%}
+.draw92 button:not(.nxworld button){padding:11px 15px;background:#fff4eb;color:#4a261a;border-radius:12px;font-weight:650;border:1px solid #dfc4b4}
+.draw92 fieldset button.main92,.draw92 fieldset button[aria-pressed=true]{background:#933d23;color:white}
+.draw92 button:disabled{opacity:.5}.draw92 fieldset>svg{width:100%;display:block;cursor:crosshair;background-color:#fff9f1;background-image:linear-gradient(#ecddcf 1px,transparent 1px),linear-gradient(90deg,#ecddcf 1px,transparent 1px);background-size:5% 8.333%;outline:1px solid #dfc4b4;margin:14px 0;touch-action:manipulation}
+.draw92 p{font-size:14px}.draw92 p[role=alert]{color:#982c18;font-weight:bold}.draw92 details{border-block:1px solid #eedacf;margin:14px 0;padding:5px 0;max-height:340px;overflow:auto}
+ADMIN92
