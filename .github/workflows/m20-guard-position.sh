@@ -6813,3 +6813,65 @@ cat > "$target/apps/admin/components/patrol93.css" <<'FILE93'
 .pt93 b{display:inline-block;border-radius:10px;background:#f4e9da;padding:4px 9px;font-size:13px}.paper93{text-align:center}.paper93 img{width:min(100%,320px);margin:auto;image-rendering:pixelated}
 @media print{body:has(.paper93)>*:not(:has(.paper93)),.pt93:has(.paper93) .strip93,.pt93 dialog:has(.paper93)>*:not(.paper93),.paper93 button{display:none!important}.pt93 dialog:has(.paper93){position:static;max-height:none;overflow:visible}.pt93 dialog::backdrop{background:white}}
 FILE93
+
+# M94
+node - "$target" <<'SHIFT94'
+const fs=require('fs'),dir=process.argv[2]+'/apps/',api=dir+'api/src/me/';
+function add(file,mark,text){
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes(mark))throw Error('Unexpected source '+file);
+ fs.writeFileSync(file,src.replace(mark,()=>text+mark));
+}
+add(api+'me.service.ts','  async patrol93(',"  async shift94(u:AuthUser & {impersonatedBy?:string|null},op?:{action:string;expected:string}){\n    const estateId=requireEstate(u),admin=u.role===\"ESTATE_ADMIN\";\n    if(!admin&&![\"GUARD\",\"SUPERVISOR\"].includes(u.role)||admin&&op)throw new ForbiddenException();\n    return withTenant(estateId,async tx=>{\n      await this.member(tx,u);\n      const entityType=\"GuardShift94\";\n      if(op){\n        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${estateId}),hashtext(${u.userId}))`;\n        const last=await tx.auditLog.findFirst({where:{estateId,entityType,actorId:u.userId},orderBy:{createdAt:\"desc\"}});\n        if((last?.id??\"none\")!==op.expected||op.action!==(last?.action===\"CLOCK_IN\"?\"CLOCK_OUT\":\"CLOCK_IN\"))throw new ConflictException(\"Shift changed. Refresh.\");\n        const createdAt=new Date(Math.max(Date.now(),(last?.createdAt.getTime()??0)+1));\n        await tx.auditLog.create({data:{estateId,actorId:u.userId,actorRole:u.role,entityType,action:op.action,entityId:op.action===\"CLOCK_IN\"?randomUUID():last!.entityId,createdAt}});\n      }\n      const rows=await tx.$queryRaw<{id:string;name:string;start:Date;end_time:Date|null;event:string}[]>`\n        SELECT a.id,coalesce(g.name,'Former guard') AS name,a.\"createdAt\" AS start,b.\"createdAt\" AS end_time,coalesce(b.id,a.id) AS event\n        FROM \"AuditLog\" a LEFT JOIN \"AuditLog\" b ON b.\"estateId\"=a.\"estateId\" AND b.\"entityType\"='GuardShift94' AND b.\"entityId\"=a.\"entityId\" AND b.\"actorId\"=a.\"actorId\" AND b.action='CLOCK_OUT'\n        LEFT JOIN \"User\" g ON g.id::text=a.\"actorId\" AND g.\"estateId\"=a.\"estateId\"\n        WHERE a.\"estateId\"=${estateId}::uuid AND a.\"entityType\"='GuardShift94' AND a.action='CLOCK_IN' AND (${admin}::boolean OR a.\"actorId\"=${u.userId})\n        AND (b.id IS NULL OR b.\"createdAt\">=(now() AT TIME ZONE 'UTC')-interval '7 days' OR NOT ${admin}::boolean)\n        ORDER BY (b.id IS NULL) DESC,a.\"createdAt\" DESC LIMIT ${admin?501:1}`;\n      return {rows:rows.slice(0,500),truncated:rows.length>500,now:Date.now()};\n    });\n  }\n");
+add(api+'me.controller.ts','class GateDraft','class Shift94Dto { @IsIn(["CLOCK_IN","CLOCK_OUT"]) action!:string; @IsString() @Length(1,64) expected!:string; }\n');
+add(api+'me.controller.ts','  @Get("patrols")',`
+  @Get("shifts") @Roles("GUARD","SUPERVISOR","ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  shifts94(@CurrentUser() u:AuthUser){return this.me.shift94(u)}
+  @Post("shifts") @Roles("GUARD","SUPERVISOR") @Header("Cache-Control","no-store")
+  clock94(@CurrentUser() u:AuthUser,@Body() b:Shift94Dto){return this.me.shift94(u,b)}
+`);
+for(const page of ['overview','incident-map']){
+ const f=dir+'admin/app/'+page+'/layout.tsx';
+ add(f,'import Patrol93','import Attendance94 from "@/components/Attendance94";\n');
+ add(f,'{children}</>','<Attendance94/>');
+}
+const home=dir+'mobile-guard/src/screens/HomeScreen.tsx';
+if(fs.existsSync(home)){
+ add(home,'import ','import Shift94 from "./Shift94";\n');
+ add(home,'{!online&&<Text style={ui80.red}>','<Shift94/>');
+ fs.writeFileSync(dir+'mobile-guard/src/screens/Shift94.tsx',"import {useRef,useState,useEffect} from \"react\";\nimport {Text,View,AppState} from \"react-native\";\nimport {TouchableOpacity} from \"./Press82\";\nimport {notify} from \"./Panel88\";\nimport {api} from \"../api\";\ntype Shift={start:string;end_time:string|null;event:string};\nexport default function Shift94(){\n const [row,set]=useState<Shift|null>(),[err,fail]=useState(\"\"),[busy,wait]=useState(false);\n const running=useRef(false),alive=useRef(false);\n async function load(action?:string,expected?:string){\n  if(running.current||!alive.current)return;\n  running.current=true;wait(true);\n  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),15000);\n  try{\n   const r=await api<{rows:Shift[]}>(\"/me/shifts\",{signal:ac.signal,method:action?\"POST\":\"GET\",body:action?JSON.stringify({action,expected}):undefined});\n   if(alive.current){set(r.rows[0]??null);fail(\"\")}\n  }catch{if(alive.current)fail(action?\"Change not confirmed. Refresh before retrying.\":\"Shift status unavailable. Connect and refresh.\")}\n  finally{clearTimeout(t);running.current=false;if(alive.current)wait(false)}\n }\n useEffect(()=>{alive.current=true;void load();const sub=AppState.addEventListener(\"change\",v=>{if(v===\"active\")void load()});return()=>{alive.current=false;sub.remove()}},[]);\n const on=!!row&&!row.end_time,title=on?\"Clock out\":\"Clock in\";\n const stamp=(s:string)=>new Date(Date.parse(s)+3600000).toISOString().slice(0,16).replace(\"T\",\" \")+\" WAT\";\n return <View style={{padding:16,borderRadius:18,backgroundColor:\"#fff\",borderWidth:1,borderColor:\"#ECD3C3\",marginBottom:14}}>\n <Text style={{color:\"#462417\",fontSize:18,fontWeight:\"800\"}}>{err?\"Shift attendance\":row===undefined?\"Checking shift\u2026\":on?\"On duty\":\"Off duty\"}</Text>\n <Text style={{marginVertical:8,color:\"#684335\"}}>{err||(row?row.end_time?\"Last clock-out: \"+stamp(row.end_time):\"Since \"+stamp(row.start):\"Clock in when you start duty.\")}</Text>\n <TouchableOpacity disabled={busy} onPress={()=>err||row===undefined?void load():notify(title+\"?\",\"Record your \"+(on?\"end\":\"start\")+\" time with estate management.\",[{text:\"Cancel\",style:\"cancel\"},{text:title,onPress:()=>void load(on?\"CLOCK_OUT\":\"CLOCK_IN\",row?.event??\"none\")}])} style={{backgroundColor:\"#933B24\",borderRadius:14,padding:13}}><Text style={{textAlign:\"center\",color:\"white\",fontWeight:\"700\"}}>{busy?\"Checking\u2026\":err||row===undefined?\"Refresh\":title}</Text></TouchableOpacity></View>\n}\n");
+}
+SHIFT94
+cat > "$target/apps/admin/components/Attendance94.tsx" <<'ADMIN94'
+"use client";
+import {useEffect,useState} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+type Shift={id:string;name:string;start:string;end_time:string|null};
+const stamp=(v:string)=>new Date(v).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})+" WAT";
+export default function Attendance94(){
+ const [data,set]=useState<{rows:Shift[];now:number;truncated:boolean}|null>(),[q,search]=useState(""),[open,toggle]=useState(false);
+ useEffect(()=>{
+  let alive=true,busy=false,ac=new AbortController();
+  async function load(){
+   if(busy||document.hidden||!isLoggedIn())return;busy=true;ac=new AbortController();
+   const t=setTimeout(()=>ac.abort(),15000);
+   try{const res=await api<{rows:Shift[];now:number;truncated:boolean}>("/me/shifts",{cache:"no-store",signal:ac.signal});if(alive)set(res)}
+   catch{if(alive)set(null)}finally{clearTimeout(t);busy=false}
+  }
+  const run=()=>void load();run();const timer=setInterval(run,30000);document.addEventListener("visibilitychange",run);
+  return()=>{alive=false;clearInterval(timer);ac.abort();document.removeEventListener("visibilitychange",run)}
+ },[]);
+ const rows=data?.rows.filter(r=>(!open||!r.end_time)&&r.name.toLowerCase().includes(q.trim().toLowerCase()))??[];
+ return <details style={{background:"#fff8f1",padding:"12px 4%",color:"#402219",borderBottom:"1px solid #e6ceba"}}>
+ <summary style={{fontWeight:750,cursor:"pointer"}}>Guard attendance · {data?data.rows.filter(r=>!r.end_time).length+" on duty"+(data.truncated?" (limited view)":""):data===null?"Unavailable":"Checking…"}</summary>
+ {data&&<><p>Open shifts and clock-outs in the last 7 days · Checked {new Date(data.now).toLocaleTimeString("en-GB",{timeZone:"Africa/Lagos"})} WAT{data.truncated?" · First 500 records only":""}</p>
+ <input aria-label="Find guard" placeholder="Find guard" style={{padding:10,margin:"10px 12px 10px 0",borderRadius:10}} value={q} onChange={e=>search(e.target.value)}/>
+ <label><input type="checkbox" checked={open} onChange={e=>toggle(e.target.checked)}/> On duty only</label>
+ <div style={{maxHeight:340,overflow:"auto"}}>{!rows.length&&<p>No matching shifts.</p>}{rows.map(r=>{
+ const mins=Math.max(0,Math.floor(((r.end_time?Date.parse(r.end_time):data.now)-Date.parse(r.start))/60000));
+ return <article key={r.id} style={{padding:12,background:"white",marginBottom:6,borderRadius:12}}><strong>{r.name} · {r.end_time?"Completed":"On duty"} · {Math.floor(mins/60)}h {mins%60}m</strong>
+ <p>In: {stamp(r.start)} {r.end_time?" · Out: "+stamp(r.end_time):""}</p></article>})}</div></>}
+ </details>
+}
+ADMIN94
