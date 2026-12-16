@@ -203,10 +203,180 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M71: Nexus dashboards and resident services Brick and Ivory dashboards
+# M72: Nexus dashboards and resident services Brick and Ivory dashboards
 node - "$target" <<'RES70'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
+  "mobile-guard/src/screens/ScanScreen.tsx": [
+    "46595ec415c460f8d678330a187316083747155a9aa68ccf2582618e90bd4104",
+    [
+      [
+        0,
+        0,
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\n"
+      ],
+      [
+        5,
+        1,
+        "export default function ScanScreen(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ onBack }: { onBack: () => void }) {\n"
+      ],
+      [
+        71,
+        1,
+        "      <Sheet keyboardShouldPersistTaps=\"handled\" contentContainerStyle={[s.c,{flex:undefined,flexGrow:1,paddingBottom:48}]}>\n"
+      ],
+      [
+        79,
+        1,
+        "      </Sheet>\n"
+      ],
+      [
+        85,
+        1,
+        "      <Sheet keyboardShouldPersistTaps=\"handled\" contentContainerStyle={[s.c,{flex:undefined,flexGrow:1,paddingBottom:48}]}>\n"
+      ],
+      [
+        87,
+        1,
+        "        {!!error && <Text accessibilityRole=\"alert\" style={[s.resSub,{color:\"#991B2A\",marginBottom:14}]}>{error}</Text>}\n"
+      ],
+      [
+        90,
+        1,
+        "            <View style={[s.res, { backgroundColor: result.valid && checkIn !== \"left\" ? \"#146444\" : \"#A61930\" }]}>\n"
+      ],
+      [
+        117,
+        1,
+        "            <Text style={s.t}>Enter visitor code</Text>\n"
+      ],
+      [
+        119,
+        1,
+        "                       keyboardType=\"number-pad\" maxLength={6} style={s.i} placeholderTextColor=\"#795F55\" />\n"
+      ],
+      [
+        125,
+        1,
+        "      </Sheet>\n"
+      ],
+      [
+        145,
+        1,
+        "        {busy && <ActivityIndicator color=\"#fff\" style={{ marginTop: 20 }} />}\n"
+      ],
+      [
+        152,
+        1,
+        "  c: { flex: 1, backgroundColor: \"transparent\", padding: 16, paddingTop: 60 },\n"
+      ],
+      [
+        154,
+        6,
+        "  backT: { fontWeight:\"700\", color: \"#99371F\", fontSize: 16 },\n  t: { color: \"#39251F\", fontSize: 25, fontWeight: \"800\", marginBottom: 24 },\n  i: { backgroundColor: \"#fff\", borderWidth:1,borderColor:\"#CEB5A6\", color:\"#39251F\",padding: 18, fontSize: 22, borderRadius: 8, marginBottom: 16, textAlign: \"center\" },\n  b: { backgroundColor: \"#99371F\", padding: 20, borderRadius: 12, alignItems: \"center\" },\n  secondary: { backgroundColor: \"#502B20\", padding: 20, borderRadius: 12, alignItems: \"center\", marginTop: 12 },\n  bt: { color: \"#fff\", fontSize: 18, fontWeight: \"700\" },\n"
+      ],
+      [
+        167,
+        1,
+        "  overlayManual: { position: \"absolute\", bottom: 40, left: 24, right: 24, backgroundColor: \"#54251B\", padding: 16, borderRadius: 8 },\n"
+      ]
+    ]
+  ],
+  "mobile-guard/src/screens/WalkinScreen.tsx": [
+    "a60a6d12834156922ac20dee286124e195c91407b934bb9721e168ca6cc1505d",
+    [
+      [
+        0,
+        0,
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\n"
+      ],
+      [
+        16,
+        1,
+        "export default function WalkinScreen(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ onBack }: { onBack: () => void }) {\n"
+      ],
+      [
+        118,
+        1,
+        "        <ActivityIndicator size=\"large\" color=\"#99371F\" />\n"
+      ],
+      [
+        126,
+        1,
+        "    const tone = phase.status === \"APPROVED\" ? \"#146444\" : phase.status === \"DENIED\" ? \"#A61930\" : \"#502B20\";\n"
+      ],
+      [
+        141,
+        1,
+        "      <TextInput value={unitId} onChangeText={setUnitId} placeholder=\"paste unit id\" style={s.i} placeholderTextColor=\"#795F55\" />\n"
+      ],
+      [
+        143,
+        1,
+        "      <TextInput value={visitorName} onChangeText={setVisitorName} style={s.i} placeholderTextColor=\"#795F55\" />\n"
+      ],
+      [
+        145,
+        1,
+        "      <TextInput value={phone} onChangeText={setPhone} keyboardType=\"phone-pad\" style={s.i} placeholderTextColor=\"#795F55\" />\n"
+      ],
+      [
+        147,
+        1,
+        "      <TextInput value={purpose} onChangeText={setPurpose} style={s.i} placeholderTextColor=\"#795F55\" />\n"
+      ],
+      [
+        152,
+        1,
+        "          <TouchableOpacity onPress={() => setPhotoUri(null)}><Text style={{ color: \"#A61930\" }}>Remove</Text></TouchableOpacity>\n"
+      ],
+      [
+        167,
+        10,
+        "  c: { flex: 1, backgroundColor: \"transparent\", padding: 16, paddingTop: 60 },\n  center: { flex: 1, backgroundColor: \"transparent\", alignItems: \"center\", justifyContent: \"center\", padding: 24 },\n  back: { minHeight:44, justifyContent:\"center\", marginBottom: 6 }, backT: { fontWeight:\"700\", color: \"#99371F\", fontSize: 16 },\n  t: { color: \"#39251F\", fontSize: 25, fontWeight: \"800\", marginBottom: 8, textAlign: \"center\" },\n  muted: { color: \"#674E42\", marginTop: 8, textAlign: \"center\" },\n  label: { color: \"#54382D\", fontSize: 14, marginTop: 12, marginBottom: 4 },\n  i: { backgroundColor: \"#fff\", borderWidth:1,borderColor:\"#CEB5A6\", color: \"#39251F\", padding: 14, fontSize: 16, borderRadius: 8 },\n  b: { backgroundColor: \"#99371F\", padding: 18, borderRadius: 12, alignItems: \"center\", marginTop: 24 },\n  secondary: { backgroundColor: \"#502B20\", padding: 14, borderRadius: 8, alignItems: \"center\", marginTop: 4 },\n  bt: { color: \"#fff\", fontSize: 18, fontWeight: \"700\" },\n"
+      ]
+    ]
+  ],
+  "mobile-resident/src/screens/ApproveWalkinScreen.tsx": [
+    "24f24f7779a2fd4bdbed6f0d13662dd5073cc0055fcc33a7e28d40d479923147",
+    [
+      [
+        0,
+        0,
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\n"
+      ],
+      [
+        5,
+        1,
+        "export default function ApproveWalkinScreen(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ visit, onBack }: { visit: VisitPendingEvent; onBack: () => void }) {\n"
+      ],
+      [
+        16,
+        1,
+        "    <Sheet keyboardShouldPersistTaps=\"handled\" contentContainerStyle={[s.c,{flex:undefined,flexGrow:1,paddingBottom:48}]}>\n"
+      ],
+      [
+        30,
+        1,
+        "    </Sheet>\n"
+      ],
+      [
+        35,
+        2,
+        "  c: { flex: 1, backgroundColor: \"transparent\", padding: 24, paddingTop: 80 },\n  t: { color: \"#39251F\", fontSize: 25, fontWeight: \"800\", textAlign: \"center\", marginBottom: 32 },\n"
+      ],
+      [
+        38,
+        6,
+        "  name: { color: \"#99371F\", fontSize: 22, fontWeight: \"700\", textAlign: \"center\" },\n  meta: { color: \"#54382D\", fontSize: 16, textAlign: \"center\", marginTop: 8 },\n  actions: { flexGrow: 1, paddingVertical:20, justifyContent: \"center\", gap: 16 },\n  btn: { paddingVertical: 19, borderRadius: 16, alignItems: \"center\" },\n  approve: { backgroundColor: \"#146444\" },\n  deny: { backgroundColor: \"#A61930\" },\n"
+      ],
+      [
+        46,
+        1,
+        "  cancelT: { color: \"#674E42\", fontSize: 16 }\n"
+      ]
+    ]
+  ],
   "mobile-guard/src/screens/LoginScreen.tsx": [
     "3b0979d9c2b6b11335a830cdd3590d5931d73b62e49bed1580ea4b4f3a015539",
     [
@@ -241,14 +411,24 @@ const patch={
     "3e541e587ea6ac6e8831bea760cc5c94eda4033a32bb6ca8f48ad7b926e4280e",
     [
       [
+        0,
+        0,
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\n"
+      ],
+      [
         1,
         1,
         "import { AccessibilityInfo, AppState, Image, Pressable, Alert, Button, Linking, ScrollView, Text, View } from \"react-native\";\n"
       ],
       [
+        5,
+        1,
+        "export default function EmergencyServices(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ onBack }: { onBack: () => void }) {\n"
+      ],
+      [
         17,
         13,
-        "\n  return <View style={{flex:1,backgroundColor:\"#FFF9F3\",paddingTop:44}}>\n    <View style={{paddingHorizontal:18,paddingBottom:12,gap:8}}>\n      <Pressable accessibilityRole=\"button\" onPress={onBack} style={{minHeight:44,justifyContent:\"center\"}}><Text style={{fontWeight:\"700\",color:\"#82402C\",fontSize:16}}>\u2039 Back</Text></Pressable>\n      <Text accessibilityRole=\"header\" style={{fontSize:24,fontWeight:\"800\",color:\"#39251F\"}}>Emergency services</Text>\n      <Pressable accessibilityRole=\"button\" accessibilityLabel=\"Open phone dialer for Nigeria emergency number 112\" onPress={()=>dialService(\"112\")} style={({pressed})=>({padding:14,backgroundColor:pressed?\"#75111B\":\"#A3222B\",borderRadius:14})}>\n        <Text style={{textAlign:\"center\",fontSize:17,fontWeight:\"800\",color:\"white\"}}>Nigeria \u00b7 Dial 112</Text>\n      </Pressable>\n    </View>\n    <ScrollView contentContainerStyle={{paddingHorizontal:16,paddingBottom:80,gap:12}}>\n      <Text style={{color:\"#634336\"}}>For immediate danger, call your local emergency number. An estate alert does not contact public emergency services.</Text>\n      {failed?<View><Text>Estate directory unavailable. Dial 112 in Nigeria for emergencies.</Text><Button title=\"Retry\" onPress={()=>retry(n=>n+1)}/></View>:!contacts?<Text>Loading estate contacts\u2026</Text>:null}\n      {keys.map(key=>{\n        const number=contacts?.[key];\n        return <View key={key} style={{backgroundColor:\"white\",borderWidth:1,borderColor:\"#E9D9CE\",borderRadius:18,padding:12,gap:10}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:12,flexWrap:\"wrap\"}}>\n            <ServiceScene kind={key}/>\n            <View style={{flexGrow:1,flexShrink:1,flexBasis:120,gap:4}}>\n              <Text accessibilityRole=\"header\" style={{fontWeight:\"800\",fontSize:17,color:\"#39251F\"}}>{services[key]}</Text>\n              {number?<Text selectable style={{color:\"#634336\",fontSize:16}}>{number}</Text>:contacts?<Text style={{color:\"#745C50\"}}>No local number listed</Text>:null}\n            </View>\n          </View>\n          {number&&<Pressable accessibilityLabel={\"Open dialer for \"+services[key]+\" \"+number} accessibilityRole=\"button\" onPress={()=>dialService(number)} style={({pressed})=>({backgroundColor:pressed?\"#54251B\":\"#883C27\",borderRadius:12,padding:13})}><Text style={{color:\"white\",fontWeight:\"700\",textAlign:\"center\",fontSize:16}}>Dial {services[key]}</Text></Pressable>}\n"
+        "\n  return <View style={{flex:1,backgroundColor:\"transparent\"}}>\n    <Paper source={require(\"./welcome.png\")} imageStyle={{opacity:0.24}} style={{backgroundColor:\"#381B14\",paddingTop:40,paddingHorizontal:18,paddingBottom:16,gap:6}}>\n      <Pressable accessibilityRole=\"button\" onPress={onBack} style={{minHeight:44,justifyContent:\"center\"}}><Text style={{fontWeight:\"700\",color:\"#FFE6D8\",fontSize:16}}>\u2039 Back</Text></Pressable>\n      <Text accessibilityRole=\"header\" style={{fontSize:24,fontWeight:\"800\",color:\"#FFFFFF\"}}>Emergency services</Text>\n      <Pressable accessibilityRole=\"button\" accessibilityLabel=\"Open phone dialer for Nigeria emergency number 112\" onPress={()=>dialService(\"112\")} style={({pressed})=>({padding:14,backgroundColor:pressed?\"#75111B\":\"#B3182D\",borderRadius:14,borderWidth:1,borderColor:\"#FFD0BE\"})}>\n        <Text style={{textAlign:\"center\",fontSize:17,fontWeight:\"800\",color:\"white\"}}>Nigeria \u00b7 Dial 112</Text>\n      </Pressable>\n    </Paper>\n    <ScrollView contentContainerStyle={{paddingTop:14,paddingHorizontal:16,paddingBottom:80,gap:12}}>\n      <Text style={{color:\"#634336\"}}>For immediate danger, call your local emergency number. An estate alert does not contact public emergency services.</Text>\n      {failed?<View><Text>Estate directory unavailable. Dial 112 in Nigeria for emergencies.</Text><Button color=\"#883C27\" title=\"Retry\" onPress={()=>retry(n=>n+1)}/></View>:!contacts?<Text>Loading estate contacts\u2026</Text>:null}\n      {keys.map(key=>{\n        const number=contacts?.[key];\n        return <View key={key} style={{backgroundColor:\"white\",borderWidth:1,borderColor:\"#E9D9CE\",borderRadius:18,padding:12,gap:10}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:12,flexWrap:\"wrap\"}}>\n            <ServiceScene kind={key}/>\n            <View style={{flexGrow:1,flexShrink:1,flexBasis:120,gap:4}}>\n              <Text accessibilityRole=\"header\" style={{fontWeight:\"800\",fontSize:17,color:\"#39251F\"}}>{services[key]}</Text>\n              {number?<Text selectable style={{color:\"#634336\",fontSize:16}}>{number}</Text>:contacts?<Text style={{color:\"#745C50\"}}>No local number listed</Text>:null}\n            </View>\n          </View>\n          {number&&<Pressable accessibilityLabel={\"Open dialer for \"+services[key]+\" \"+number} accessibilityRole=\"button\" onPress={()=>dialService(number)} style={({pressed})=>({backgroundColor:pressed?\"#54251B\":\"#883C27\",borderRadius:12,padding:13})}><Text style={{color:\"white\",fontWeight:\"700\",textAlign:\"center\",fontSize:16}}>Dial {services[key]}</Text></Pressable>}\n"
       ],
       [
         32,
@@ -266,6 +446,16 @@ const patch={
     "435b73603723daee9d7cb807cdc95b3c21b72eb8f9bffbc845c67807ce10df09",
     [
       [
+        0,
+        0,
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\n"
+      ],
+      [
+        4,
+        1,
+        "export default function VisitorListScreen(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ onBack }: { onBack: () => void }) {\n"
+      ],
+      [
         15,
         1,
         "  useEffect(() => { load(); const timer=setInterval(load,60000);return ()=>clearInterval(timer); }, []);\n"
@@ -279,6 +469,11 @@ const patch={
         38,
         1,
         "            <TouchableOpacity style={s.checkoutBtn} onPress={() => Alert.alert(\"Confirm departure\",item.visitorName,[{text:\"Cancel\"},{text:\"Check out\",onPress:()=>checkout(item.id)}])}>\n"
+      ],
+      [
+        49,
+        9,
+        "  c: { flex: 1, backgroundColor: \"transparent\", padding: 16, paddingTop: 60 },\n  back: { minHeight:44, justifyContent:\"center\", marginBottom: 6 }, backT: { fontWeight:\"700\", color: \"#99371F\", fontSize: 16 },\n  t: { color: \"#39251F\", fontSize: 25, fontWeight: \"800\", marginBottom: 16 },\n  muted: { color: \"#674E42\", textAlign: \"center\", marginTop: 20 },\n  err: { color: \"#A61930\", textAlign: \"center\", marginTop: 20 },\n  row: { flexDirection: \"row\", alignItems: \"center\", padding:14,gap:8,marginBottom:10,backgroundColor:\"white\",borderRadius:16,borderWidth:1,borderColor:\"#E6D1C5\" },\n  name: { color: \"#39251F\", fontSize: 16, fontWeight: \"600\" },\n  meta: { color: \"#674E42\", fontSize: 13, marginTop: 2 },\n  checkoutBtn: { backgroundColor: \"#146444\", paddingHorizontal: 12, paddingVertical: 15, borderRadius: 12 },\n"
       ]
     ]
   ],
@@ -761,19 +956,24 @@ const patch={
     "3e541e587ea6ac6e8831bea760cc5c94eda4033a32bb6ca8f48ad7b926e4280e",
     [
       [
+        0,
+        0,
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\n"
+      ],
+      [
         1,
         1,
         "import { AccessibilityInfo, AppState, Image, Pressable, Alert, Button, Linking, ScrollView, Share, Text, TextInput, View } from \"react-native\";\nimport * as Location from \"expo-location\";\n"
       ],
       [
-        4,
-        0,
-        "\nfunction locationMessage(fix:Location.LocationObject) {\n  const {latitude,longitude,accuracy}=fix.coords;\n  const age=Date.now()-fix.timestamp;\n  if(!Number.isFinite(age)||age< -5000||age>120000||!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180) throw Error();\n  const point=latitude.toFixed(6)+\",\"+longitude.toFixed(6);\n  const range=accuracy!=null&&Number.isFinite(accuracy)&&accuracy>0?\"Estimated accuracy: \"+Math.ceil(accuracy)+\" m\":\"Accuracy unknown\";\n  return [\"I need help. My approximate location at \"+new Date(fix.timestamp).toUTCString(),point,range,\"https://www.google.com/maps?q=\"+point].join(\"\\n\");\n}\n\ntype Trusted={id:string;name:string;phoneE164:string};\nfunction phoneFor(raw:string){\n  const n=raw.replace(/[ ()-]/g,\"\");\n  if(/^0[789]\\d{9}$/.test(n))return \"+234\"+n.slice(1);\n  return /^\\+[1-9]\\d{7,14}$/.test(n)?n:\"\";\n}\nfunction LocationCard(){\n  const [people,setPeople]=useState<Trusted[]>([]);\n  const [name,setName]=useState(\"\"),[phone,setPhone]=useState(\"\");\n  const [loading,setLoading]=useState(true),[failed,setFailed]=useState(false);\n  const [editing,setEditing]=useState(false);\n  async function refresh(){\n    setLoading(true);\n    try{\n      const rows=await api<Trusted[]>(\"/me/contacts\");\n      setPeople(rows.filter(c=>!!phoneFor(c.phoneE164)));setFailed(false);\n    }catch{setFailed(true);setPeople([]);}\n    finally{setLoading(false);}\n  }\n  useEffect(()=>{void refresh();},[]);\n  async function save(){\n    const phoneE164=phoneFor(phone);\n    if(!name.trim()||!phoneE164)return Alert.alert(\"Check contact\",\"Enter a name and a Nigerian mobile number or an international number starting with +.\");\n    if(people.some(c=>phoneFor(c.phoneE164)===phoneE164))return Alert.alert(\"Number already saved\");\n    setLoading(true);\n    try{\n      const row=await api<Trusted>(\"/me/contacts\",{method:\"POST\",body:JSON.stringify({name:name.trim(),phoneE164})});\n      setPeople(old=>[...old,row]);setEditing(false);setName(\"\");setPhone(\"\");\n    }catch{Alert.alert(\"Save not confirmed\",\"Check the refreshed list before trying again.\");await refresh();}\n    finally{setLoading(false);}\n  }\n  function remove(c:Trusted){\n    Alert.alert(\"Remove trusted contact?\",c.name+\" \u00b7 \"+c.phoneE164,[\n      {text:\"Keep\",style:\"cancel\"},{text:\"Remove\",style:\"destructive\",onPress:async()=>{\n        setLoading(true);\n        try{await api(\"/me/contacts/\"+encodeURIComponent(c.id),{method:\"DELETE\"});setPeople(old=>old.filter(x=>x.id!==c.id));}\n        catch{Alert.alert(\"Removal not confirmed\",\"Check the list again.\");await refresh();}\n        finally{setLoading(false);}\n      }}\n    ]);\n  }\n  const [busy,setBusy]=useState(false);\n  const [fix,setFix]=useState<Location.LocationObject|null>(null);\n  const [info,setInfo]=useState(\"\");\n  async function locate(){\n    setBusy(true);setFix(null);setInfo(\"\");\n    let timer:ReturnType<typeof setTimeout>|undefined;\n    try{\n      const permission=await Location.requestForegroundPermissionsAsync();\n      if(permission.status!==\"granted\"){setInfo(\"Location permission denied. You can still call and describe a nearby landmark.\");return;}\n      const point=await Promise.race([\n        Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),\n        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error()),15000);})\n      ]);\n      setInfo(locationMessage(point));setFix(point);\n    }catch{setInfo(\"No recent location available. Try again or give a landmark by phone.\");}\n    finally{if(timer)clearTimeout(timer);setBusy(false);}\n  }\n  async function share(person?:Trusted){\n    if(!fix)return;\n    let message:string;\n    try{message=locationMessage(fix);}\n    catch{setFix(null);setInfo(\"Location is out of date. Get a new location.\");return;}\n    if(person){\n      const target=phoneFor(person.phoneE164);\n      if(!target)return;\n      try{await Linking.openURL(\"sms:\"+target+\"?body=\"+encodeURIComponent(message));}\n      catch{Alert.alert(\"Could not open Messages\",\"Use the sharing button or call directly.\");}\n      return;\n    }\n    try{await Share.share({message});}catch{Alert.alert(\"Could not open sharing\",\"You can read the coordinates over the phone.\");}\n  }\n  return <View style={{backgroundColor:\"white\",padding:14,gap:8,borderRadius:12}}>\n    <Text style={{fontSize:18,fontWeight:\"700\"}}>Share my location</Text>\n    <Text>Preview a one-time message. Choose a trusted contact and send it yourself. This does not dispatch help.</Text>\n    <Button title={busy?\"Finding location\u2026\":fix?\"Refresh location\":\"Preview my location\"} disabled={busy} onPress={locate}/>\n    {!!info&&<Text selectable>{info}</Text>}\n    {fix&&<><Button title=\"Choose who to share with\" onPress={()=>share()}/><Button title=\"Clear preview\" onPress={()=>{setFix(null);setInfo(\"\");}}/></>}\n    <Text style={{fontSize:18,fontWeight:\"700\",marginTop:12}}>Trusted contacts</Text>\n    <Text>Saved to your Nexus account. Panic alerts may also reach these numbers if SMS is configured.</Text>\n    {loading?<Text>Updating contacts\u2026</Text>:failed?<Button title=\"Retry loading contacts\" onPress={refresh}/>:<>\n      {people.map(c=><View key={c.id} style={{paddingVertical:10,gap:6,borderTopWidth:1,borderColor:\"#ddd\"}}>\n        <Text style={{fontWeight:\"700\"}}>{c.name}</Text><Text selectable>{c.phoneE164}</Text>\n        <Button title={\"Call \"+c.name} onPress={()=>Linking.openURL(\"tel:\"+phoneFor(c.phoneE164)).catch(()=>Alert.alert(\"Dial manually\",c.phoneE164))}/>\n        {fix&&<Button title={\"Draft location SMS to \"+c.name} onPress={()=>share(c)}/>}\n        <Button color=\"#983138\" title=\"Remove\" onPress={()=>remove(c)}/>\n      </View>)}\n      {editing?<><TextInput accessibilityLabel=\"Contact name\" placeholder=\"Name\" maxLength={120} value={name} onChangeText={setName} style={{borderWidth:1,padding:12}}/>\n        <TextInput accessibilityLabel=\"Contact number\" placeholder=\"080\u2026 or +234\u2026\" keyboardType=\"phone-pad\" maxLength={25} value={phone} onChangeText={setPhone} style={{borderWidth:1,padding:12}}/>\n        <Button title=\"Save trusted contact\" onPress={save}/>\n        <Button title=\"Cancel\" onPress={()=>{setEditing(false);setName(\"\");setPhone(\"\");}}/>\n      </>:<Button title=\"Add trusted contact\" onPress={()=>setEditing(true)}/>}\n    </>}\n  </View>;\n}\n"
+        5,
+        1,
+        "function locationMessage(fix:Location.LocationObject) {\n  const {latitude,longitude,accuracy}=fix.coords;\n  const age=Date.now()-fix.timestamp;\n  if(!Number.isFinite(age)||age< -5000||age>120000||!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180) throw Error();\n  const point=latitude.toFixed(6)+\",\"+longitude.toFixed(6);\n  const range=accuracy!=null&&Number.isFinite(accuracy)&&accuracy>0?\"Estimated accuracy: \"+Math.ceil(accuracy)+\" m\":\"Accuracy unknown\";\n  return [\"I need help. My approximate location at \"+new Date(fix.timestamp).toUTCString(),point,range,\"https://www.google.com/maps?q=\"+point].join(\"\\n\");\n}\n\ntype Trusted={id:string;name:string;phoneE164:string};\nfunction phoneFor(raw:string){\n  const n=raw.replace(/[ ()-]/g,\"\");\n  if(/^0[789]\\d{9}$/.test(n))return \"+234\"+n.slice(1);\n  return /^\\+[1-9]\\d{7,14}$/.test(n)?n:\"\";\n}\nfunction LocationCard(){\n  const [people,setPeople]=useState<Trusted[]>([]);\n  const [name,setName]=useState(\"\"),[phone,setPhone]=useState(\"\");\n  const [loading,setLoading]=useState(true),[failed,setFailed]=useState(false);\n  const [editing,setEditing]=useState(false);\n  async function refresh(){\n    setLoading(true);\n    try{\n      const rows=await api<Trusted[]>(\"/me/contacts\");\n      setPeople(rows.filter(c=>!!phoneFor(c.phoneE164)));setFailed(false);\n    }catch{setFailed(true);setPeople([]);}\n    finally{setLoading(false);}\n  }\n  useEffect(()=>{void refresh();},[]);\n  async function save(){\n    const phoneE164=phoneFor(phone);\n    if(!name.trim()||!phoneE164)return Alert.alert(\"Check contact\",\"Enter a name and a Nigerian mobile number or an international number starting with +.\");\n    if(people.some(c=>phoneFor(c.phoneE164)===phoneE164))return Alert.alert(\"Number already saved\");\n    setLoading(true);\n    try{\n      const row=await api<Trusted>(\"/me/contacts\",{method:\"POST\",body:JSON.stringify({name:name.trim(),phoneE164})});\n      setPeople(old=>[...old,row]);setEditing(false);setName(\"\");setPhone(\"\");\n    }catch{Alert.alert(\"Save not confirmed\",\"Check the refreshed list before trying again.\");await refresh();}\n    finally{setLoading(false);}\n  }\n  function remove(c:Trusted){\n    Alert.alert(\"Remove trusted contact?\",c.name+\" \u00b7 \"+c.phoneE164,[\n      {text:\"Keep\",style:\"cancel\"},{text:\"Remove\",style:\"destructive\",onPress:async()=>{\n        setLoading(true);\n        try{await api(\"/me/contacts/\"+encodeURIComponent(c.id),{method:\"DELETE\"});setPeople(old=>old.filter(x=>x.id!==c.id));}\n        catch{Alert.alert(\"Removal not confirmed\",\"Check the list again.\");await refresh();}\n        finally{setLoading(false);}\n      }}\n    ]);\n  }\n  const [busy,setBusy]=useState(false);\n  const [fix,setFix]=useState<Location.LocationObject|null>(null);\n  const [info,setInfo]=useState(\"\");\n  async function locate(){\n    setBusy(true);setFix(null);setInfo(\"\");\n    let timer:ReturnType<typeof setTimeout>|undefined;\n    try{\n      const permission=await Location.requestForegroundPermissionsAsync();\n      if(permission.status!==\"granted\"){setInfo(\"Location permission denied. You can still call and describe a nearby landmark.\");return;}\n      const point=await Promise.race([\n        Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}),\n        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error()),15000);})\n      ]);\n      setInfo(locationMessage(point));setFix(point);\n    }catch{setInfo(\"No recent location available. Try again or give a landmark by phone.\");}\n    finally{if(timer)clearTimeout(timer);setBusy(false);}\n  }\n  async function share(person?:Trusted){\n    if(!fix)return;\n    let message:string;\n    try{message=locationMessage(fix);}\n    catch{setFix(null);setInfo(\"Location is out of date. Get a new location.\");return;}\n    if(person){\n      const target=phoneFor(person.phoneE164);\n      if(!target)return;\n      try{await Linking.openURL(\"sms:\"+target+\"?body=\"+encodeURIComponent(message));}\n      catch{Alert.alert(\"Could not open Messages\",\"Use the sharing button or call directly.\");}\n      return;\n    }\n    try{await Share.share({message});}catch{Alert.alert(\"Could not open sharing\",\"You can read the coordinates over the phone.\");}\n  }\n  return <View style={{backgroundColor:\"white\",padding:14,gap:8,borderRadius:12}}>\n    <Text style={{fontSize:18,fontWeight:\"700\"}}>Share my location</Text>\n    <Text>Preview a one-time message. Choose a trusted contact and send it yourself. This does not dispatch help.</Text>\n    <Button color=\"#883C27\" title={busy?\"Finding location\u2026\":fix?\"Refresh location\":\"Preview my location\"} disabled={busy} onPress={locate}/>\n    {!!info&&<Text selectable>{info}</Text>}\n    {fix&&<><Button color=\"#883C27\" title=\"Choose who to share with\" onPress={()=>share()}/><Button color=\"#883C27\" title=\"Clear preview\" onPress={()=>{setFix(null);setInfo(\"\");}}/></>}\n    <Text style={{fontSize:18,fontWeight:\"700\",marginTop:12}}>Trusted contacts</Text>\n    <Text>Saved to your Nexus account. Panic alerts may also reach these numbers if SMS is configured.</Text>\n    {loading?<Text>Updating contacts\u2026</Text>:failed?<Button color=\"#883C27\" title=\"Retry loading contacts\" onPress={refresh}/>:<>\n      {people.map(c=><View key={c.id} style={{paddingVertical:10,gap:6,borderTopWidth:1,borderColor:\"#ddd\"}}>\n        <Text style={{fontWeight:\"700\"}}>{c.name}</Text><Text selectable>{c.phoneE164}</Text>\n        <Button color=\"#883C27\" title={\"Call \"+c.name} onPress={()=>Linking.openURL(\"tel:\"+phoneFor(c.phoneE164)).catch(()=>Alert.alert(\"Dial manually\",c.phoneE164))}/>\n        {fix&&<Button color=\"#883C27\" title={\"Draft location SMS to \"+c.name} onPress={()=>share(c)}/>}\n        <Button color=\"#983138\" title=\"Remove\" onPress={()=>remove(c)}/>\n      </View>)}\n      {editing?<><TextInput accessibilityLabel=\"Contact name\" placeholder=\"Name\" maxLength={120} value={name} onChangeText={setName} style={{borderWidth:1,padding:12}}/>\n        <TextInput accessibilityLabel=\"Contact number\" placeholder=\"080\u2026 or +234\u2026\" keyboardType=\"phone-pad\" maxLength={25} value={phone} onChangeText={setPhone} style={{borderWidth:1,padding:12}}/>\n        <Button color=\"#883C27\" title=\"Save trusted contact\" onPress={save}/>\n        <Button color=\"#883C27\" title=\"Cancel\" onPress={()=>{setEditing(false);setName(\"\");setPhone(\"\");}}/>\n      </>:<Button color=\"#883C27\" title=\"Add trusted contact\" onPress={()=>setEditing(true)}/>}\n    </>}\n  </View>;\n}\n\nexport default function EmergencyServices(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ onBack }: { onBack: () => void }) {\n"
       ],
       [
         17,
         13,
-        "\n  return <View style={{flex:1,backgroundColor:\"#FFF9F3\",paddingTop:44}}>\n    <View style={{paddingHorizontal:18,paddingBottom:12,gap:8}}>\n      <Pressable accessibilityRole=\"button\" onPress={onBack} style={{minHeight:44,justifyContent:\"center\"}}><Text style={{fontWeight:\"700\",color:\"#82402C\",fontSize:16}}>\u2039 Back</Text></Pressable>\n      <Text accessibilityRole=\"header\" style={{fontSize:24,fontWeight:\"800\",color:\"#39251F\"}}>Emergency services</Text>\n      <Pressable accessibilityRole=\"button\" accessibilityLabel=\"Open phone dialer for Nigeria emergency number 112\" onPress={()=>dialService(\"112\")} style={({pressed})=>({padding:14,backgroundColor:pressed?\"#75111B\":\"#A3222B\",borderRadius:14})}>\n        <Text style={{textAlign:\"center\",fontSize:17,fontWeight:\"800\",color:\"white\"}}>Nigeria \u00b7 Dial 112</Text>\n      </Pressable>\n    </View>\n    <ScrollView contentContainerStyle={{paddingHorizontal:16,paddingBottom:80,gap:12}}>\n      <Text style={{color:\"#634336\"}}>For immediate danger, call your local emergency number. An estate alert does not contact public emergency services.</Text>\n      {failed?<View><Text>Estate directory unavailable. Dial 112 in Nigeria for emergencies.</Text><Button title=\"Retry\" onPress={()=>retry(n=>n+1)}/></View>:!contacts?<Text>Loading estate contacts\u2026</Text>:null}\n      {keys.map(key=>{\n        const number=contacts?.[key];\n        return <View key={key} style={{backgroundColor:\"white\",borderWidth:1,borderColor:\"#E9D9CE\",borderRadius:18,padding:12,gap:10}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:12,flexWrap:\"wrap\"}}>\n            <ServiceScene kind={key}/>\n            <View style={{flexGrow:1,flexShrink:1,flexBasis:120,gap:4}}>\n              <Text accessibilityRole=\"header\" style={{fontWeight:\"800\",fontSize:17,color:\"#39251F\"}}>{services[key]}</Text>\n              {number?<Text selectable style={{color:\"#634336\",fontSize:16}}>{number}</Text>:contacts?<Text style={{color:\"#745C50\"}}>No local number listed</Text>:null}\n            </View>\n          </View>\n          {number&&<Pressable accessibilityLabel={\"Open dialer for \"+services[key]+\" \"+number} accessibilityRole=\"button\" onPress={()=>dialService(number)} style={({pressed})=>({backgroundColor:pressed?\"#54251B\":\"#883C27\",borderRadius:12,padding:13})}><Text style={{color:\"white\",fontWeight:\"700\",textAlign:\"center\",fontSize:16}}>Dial {services[key]}</Text></Pressable>}\n"
+        "\n  return <View style={{flex:1,backgroundColor:\"transparent\"}}>\n    <Paper source={require(\"./welcome.png\")} imageStyle={{opacity:0.24}} style={{backgroundColor:\"#381B14\",paddingTop:40,paddingHorizontal:18,paddingBottom:16,gap:6}}>\n      <Pressable accessibilityRole=\"button\" onPress={onBack} style={{minHeight:44,justifyContent:\"center\"}}><Text style={{fontWeight:\"700\",color:\"#FFE6D8\",fontSize:16}}>\u2039 Back</Text></Pressable>\n      <Text accessibilityRole=\"header\" style={{fontSize:24,fontWeight:\"800\",color:\"#FFFFFF\"}}>Emergency services</Text>\n      <Pressable accessibilityRole=\"button\" accessibilityLabel=\"Open phone dialer for Nigeria emergency number 112\" onPress={()=>dialService(\"112\")} style={({pressed})=>({padding:14,backgroundColor:pressed?\"#75111B\":\"#B3182D\",borderRadius:14,borderWidth:1,borderColor:\"#FFD0BE\"})}>\n        <Text style={{textAlign:\"center\",fontSize:17,fontWeight:\"800\",color:\"white\"}}>Nigeria \u00b7 Dial 112</Text>\n      </Pressable>\n    </Paper>\n    <ScrollView contentContainerStyle={{paddingTop:14,paddingHorizontal:16,paddingBottom:80,gap:12}}>\n      <Text style={{color:\"#634336\"}}>For immediate danger, call your local emergency number. An estate alert does not contact public emergency services.</Text>\n      {failed?<View><Text>Estate directory unavailable. Dial 112 in Nigeria for emergencies.</Text><Button color=\"#883C27\" title=\"Retry\" onPress={()=>retry(n=>n+1)}/></View>:!contacts?<Text>Loading estate contacts\u2026</Text>:null}\n      {keys.map(key=>{\n        const number=contacts?.[key];\n        return <View key={key} style={{backgroundColor:\"white\",borderWidth:1,borderColor:\"#E9D9CE\",borderRadius:18,padding:12,gap:10}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:12,flexWrap:\"wrap\"}}>\n            <ServiceScene kind={key}/>\n            <View style={{flexGrow:1,flexShrink:1,flexBasis:120,gap:4}}>\n              <Text accessibilityRole=\"header\" style={{fontWeight:\"800\",fontSize:17,color:\"#39251F\"}}>{services[key]}</Text>\n              {number?<Text selectable style={{color:\"#634336\",fontSize:16}}>{number}</Text>:contacts?<Text style={{color:\"#745C50\"}}>No local number listed</Text>:null}\n            </View>\n          </View>\n          {number&&<Pressable accessibilityLabel={\"Open dialer for \"+services[key]+\" \"+number} accessibilityRole=\"button\" onPress={()=>dialService(number)} style={({pressed})=>({backgroundColor:pressed?\"#54251B\":\"#883C27\",borderRadius:12,padding:13})}><Text style={{color:\"white\",fontWeight:\"700\",textAlign:\"center\",fontSize:16}}>Dial {services[key]}</Text></Pressable>}\n"
       ],
       [
         32,
@@ -963,12 +1163,12 @@ const patch={
       [
         0,
         2,
-        "import { useState, useEffect, useRef } from \"react\";\nimport { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Linking, Share } from \"react-native\";\n"
+        "import {ImageBackground as Paper, ScrollView as Sheet} from \"react-native\";\nimport { useState, useEffect, useRef } from \"react\";\nimport { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Linking, Share } from \"react-native\";\n"
       ],
       [
-        3,
-        0,
-        "\nfunction wat(ms:number){\n  return new Date(ms+3600000).toISOString().slice(0,16).replace(\"T\",\" \");\n}\nfunction startAt(day:string,time:string){\n  const value=day+\" \"+time;\n  const ms=Date.parse(day+\"T\"+time+\":00+01:00\");\n  return Number.isFinite(ms)&&wat(ms)===value?ms:NaN;\n}\n"
+        4,
+        1,
+        "function wat(ms:number){\n  return new Date(ms+3600000).toISOString().slice(0,16).replace(\"T\",\" \");\n}\nfunction startAt(day:string,time:string){\n  const value=day+\" \"+time;\n  const ms=Date.parse(day+\"T\"+time+\":00+01:00\");\n  return Number.isFinite(ms)&&wat(ms)===value?ms:NaN;\n}\n\nexport default function CreatePassScreen(props:Parameters<typeof Content>[0]){\n return <Paper source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><Content {...props}/></Paper>;\n}\nfunction Content({ onBack }: { onBack: () => void }) {\n"
       ],
       [
         9,
@@ -993,7 +1193,7 @@ const patch={
       [
         38,
         0,
-        "  async function sendPass(whatsapp: boolean, selected=result) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(selected.id));\n      if (![\"Active\",\"Scheduled\"].includes(stateOf(pass)) || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid from ${wat(Date.parse(pass.validFrom))} until ${wat(Date.parse(pass.validTo))} WAT (Abuja). Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n  }\n\n  if(review) return <ScrollView key=\"review\" style={s.c} contentContainerStyle={{paddingBottom:110}}>\n    <Text style={s.t}>Review visitor pass</Text>\n    <View style={s.card}>\n      <Text style={s.cardLbl}>Unit</Text><Text style={s.cardVal}>{unitName(allowed.find((h:any)=>h.unit.id===review.unitId))}</Text>\n      <Text style={s.cardLbl}>Guest</Text><Text style={s.cardVal}>{guestName.trim()}</Text>\n      {!!guestPhone.trim()&&<Text style={s.cardVal}>{guestPhone.trim()}</Text>}\n      {!!purpose.trim()&&<Text style={s.cardVal}>{purpose.trim()}</Text>}\n      <Text style={s.cardLbl}>Starts \u00b7 Abuja (WAT)</Text>\n      <Text style={s.cardVal}>{later?wat(review.start):\"When you confirm\"}</Text>\n      <Text style={s.cardLbl}>Duration</Text>\n      <Text style={s.cardVal}>{review.hours} {review.hours===1?\"hour\":\"hours\"}</Text>\n      <Text style={s.cardLbl}>{later?\"Expires\":\"Estimated expiry\"} \u00b7 Abuja (WAT)</Text>\n      <Text style={s.cardVal}>{wat(review.start+review.hours*3600000)}</Text>\n    </View>\n    <Text style={s.label}>This creates a single-use pass. You choose who to share it with afterwards.</Text>\n    <TouchableOpacity style={s.b} disabled={busy} onPress={issue}><Text style={s.bt}>{busy?\"Creating\u2026\":\"Confirm and create pass\"}</Text></TouchableOpacity>\n    <TouchableOpacity style={{paddingVertical:24}} disabled={busy} onPress={()=>setReview(null)}><Text style={s.backT}>\u2190 Edit details</Text></TouchableOpacity>\n  </ScrollView>;\n\n  if(entries!==null){\n    const rows=entries.filter(e=>(!openOnly||!e.checkOutAt)&&e.visitorName.toLowerCase().includes(search.trim().toLowerCase()));\n    return <ScrollView key={entries!==null?\"activity\":\"history\"} style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} style={s.back} onPress={()=>setEntries(null)}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>Visitor activity</Text>\n      <Text style={s.label}>Your last 100 recorded entries \u00b7 Abuja time</Text>\n      <Text style={s.label}>Last refreshed {asOf} WAT</Text>\n      <TouchableOpacity disabled={busy} onPress={activity} style={s.b}><Text style={s.bt}>{busy?\"Refreshing\u2026\":\"Refresh\"}</Text></TouchableOpacity>\n      <TouchableOpacity style={{paddingVertical:18}} onPress={()=>setOpenOnly(!openOnly)}><Text style={s.backT}>{openOnly?\"Show all visits\":\"Show only visits without checkout\"}</Text></TouchableOpacity>\n      <TextInput style={s.i} placeholder=\"Search visitor names\" accessibilityLabel=\"Search visitor names\" value={search} onChangeText={setSearch}/>\n      {!rows.length&&<Text style={s.label}>{search.trim()?\"No matching visitors.\":openOnly?\"No missing checkouts in these records.\":\"No entries recorded yet.\"}</Text>}\n      {rows.map(e=><View key={e.id} style={s.card}>\n        <Text style={s.cardVal}>{e.visitorName}</Text>\n        <Text style={s.cardLbl}>Entered: {wat(Date.parse(e.enteredAt))}</Text>\n        <Text style={s.cardLbl}>{e.checkOutAt?\"Checked out: \"+wat(Date.parse(e.checkOutAt)):\"No checkout recorded\"}</Text>\n        <TouchableOpacity disabled={busy} style={s.b} onPress={()=>inviteAgain(e.visitorName)}><Text style={s.bt}>Invite again</Text></TouchableOpacity>\n      </View>)}\n    </ScrollView>;\n  }\n  if(history!==null){\n    const shown=history.filter(p=>filter===\"All\"||stateOf(p)===filter);\n    return <ScrollView key={entries!==null?\"activity\":\"history\"} style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>My visitor passes</Text>\n      <TouchableOpacity disabled={busy} style={s.back} onPress={activity}><Text style={s.backT}>Visitor activity \u2192</Text></TouchableOpacity>\n      <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?\"Updating\u2026\":\"Refresh recent passes\"}</Text></TouchableOpacity>\n      <View style={{flexDirection:\"row\",flexWrap:\"wrap\",marginVertical:14}}>\n        {[\"All\",\"Active\",\"Scheduled\",\"Used\",\"Expired\",\"Cancelled\"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{padding:9}}><Text style={{color:f===filter?\"#F5A623\":\"white\"}}>{f}</Text></TouchableOpacity>)}\n      </View>\n      {!shown.length&&<Text style={s.label}>No matching passes.</Text>}\n      {shown.map(p=><View key={p.id} style={s.card}>\n        <Text style={s.cardVal}>{p.guestName} \u00b7 {stateOf(p)}</Text>\n        <Text style={s.cardLbl}>From {wat(Date.parse(p.validFrom))} to {wat(Date.parse(p.validTo))} WAT</Text>\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} style={s.b} onPress={()=>sendPass(false,p)}><Text style={s.bt}>Share again</Text></TouchableOpacity>}\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} onPress={()=>cancelPass(p)}><Text style={{color:\"#982331\",paddingTop:20}}>Cancel pass</Text></TouchableOpacity>}\n        <TouchableOpacity disabled={busy} style={s.b} onPress={()=>inviteAgain(p.guestName)}><Text style={s.bt}>Invite again</Text></TouchableOpacity>\n      </View>)}\n    </ScrollView>;\n  }\n"
+        "  async function sendPass(whatsapp: boolean, selected=result) {\n    try {\n      const pass = await api<any>(\"/passes/\" + encodeURIComponent(selected.id));\n      if (![\"Active\",\"Scheduled\"].includes(stateOf(pass)) || !(Date.parse(pass.validTo) > Date.now()) || !/^\\d{6}$/.test(pass.code))\n        return Alert.alert(\"Pass unavailable\", \"Check the pass status before sharing.\");\n      const message = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid from ${wat(Date.parse(pass.validFrom))} until ${wat(Date.parse(pass.validTo))} WAT (Abuja). Show this to the guard. Please do not forward it.`;\n      if (whatsapp) await Linking.openURL(\"whatsapp://send?text=\" + encodeURIComponent(message));\n      else await Share.share({ message });\n    } catch {\n      Alert.alert(\"Could not share\", \"Check your connection and try again, or use the other sharing option.\");\n    }\n  }\n\n  if(review) return <ScrollView key=\"review\" style={s.c} contentContainerStyle={{paddingBottom:110}}>\n    <Text style={s.t}>Review visitor pass</Text>\n    <View style={s.card}>\n      <Text style={s.cardLbl}>Unit</Text><Text style={s.cardVal}>{unitName(allowed.find((h:any)=>h.unit.id===review.unitId))}</Text>\n      <Text style={s.cardLbl}>Guest</Text><Text style={s.cardVal}>{guestName.trim()}</Text>\n      {!!guestPhone.trim()&&<Text style={s.cardVal}>{guestPhone.trim()}</Text>}\n      {!!purpose.trim()&&<Text style={s.cardVal}>{purpose.trim()}</Text>}\n      <Text style={s.cardLbl}>Starts \u00b7 Abuja (WAT)</Text>\n      <Text style={s.cardVal}>{later?wat(review.start):\"When you confirm\"}</Text>\n      <Text style={s.cardLbl}>Duration</Text>\n      <Text style={s.cardVal}>{review.hours} {review.hours===1?\"hour\":\"hours\"}</Text>\n      <Text style={s.cardLbl}>{later?\"Expires\":\"Estimated expiry\"} \u00b7 Abuja (WAT)</Text>\n      <Text style={s.cardVal}>{wat(review.start+review.hours*3600000)}</Text>\n    </View>\n    <Text style={s.label}>This creates a single-use pass. You choose who to share it with afterwards.</Text>\n    <TouchableOpacity style={s.b} disabled={busy} onPress={issue}><Text style={s.bt}>{busy?\"Creating\u2026\":\"Confirm and create pass\"}</Text></TouchableOpacity>\n    <TouchableOpacity style={{paddingVertical:24}} disabled={busy} onPress={()=>setReview(null)}><Text style={s.backT}>\u2190 Edit details</Text></TouchableOpacity>\n  </ScrollView>;\n\n  if(entries!==null){\n    const rows=entries.filter(e=>(!openOnly||!e.checkOutAt)&&e.visitorName.toLowerCase().includes(search.trim().toLowerCase()));\n    return <ScrollView key={entries!==null?\"activity\":\"history\"} style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} style={s.back} onPress={()=>setEntries(null)}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>Visitor activity</Text>\n      <Text style={s.label}>Your last 100 recorded entries \u00b7 Abuja time</Text>\n      <Text style={s.label}>Last refreshed {asOf} WAT</Text>\n      <TouchableOpacity disabled={busy} onPress={activity} style={s.b}><Text style={s.bt}>{busy?\"Refreshing\u2026\":\"Refresh\"}</Text></TouchableOpacity>\n      <TouchableOpacity style={{paddingVertical:18}} onPress={()=>setOpenOnly(!openOnly)}><Text style={s.backT}>{openOnly?\"Show all visits\":\"Show only visits without checkout\"}</Text></TouchableOpacity>\n      <TextInput style={s.i} placeholder=\"Search visitor names\" accessibilityLabel=\"Search visitor names\" value={search} onChangeText={setSearch}/>\n      {!rows.length&&<Text style={s.label}>{search.trim()?\"No matching visitors.\":openOnly?\"No missing checkouts in these records.\":\"No entries recorded yet.\"}</Text>}\n      {rows.map(e=><View key={e.id} style={s.card}>\n        <Text style={s.cardVal}>{e.visitorName}</Text>\n        <Text style={s.cardLbl}>Entered: {wat(Date.parse(e.enteredAt))}</Text>\n        <Text style={s.cardLbl}>{e.checkOutAt?\"Checked out: \"+wat(Date.parse(e.checkOutAt)):\"No checkout recorded\"}</Text>\n        <TouchableOpacity disabled={busy} style={s.b} onPress={()=>inviteAgain(e.visitorName)}><Text style={s.bt}>Invite again</Text></TouchableOpacity>\n      </View>)}\n    </ScrollView>;\n  }\n  if(history!==null){\n    const shown=history.filter(p=>filter===\"All\"||stateOf(p)===filter);\n    return <ScrollView key={entries!==null?\"activity\":\"history\"} style={s.c} contentContainerStyle={{paddingBottom:110}}>\n      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>\u2190 Back</Text></TouchableOpacity>\n      <Text style={s.t}>My visitor passes</Text>\n      <TouchableOpacity disabled={busy} style={s.back} onPress={activity}><Text style={s.backT}>Visitor activity \u2192</Text></TouchableOpacity>\n      <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?\"Updating\u2026\":\"Refresh recent passes\"}</Text></TouchableOpacity>\n      <View style={{flexDirection:\"row\",flexWrap:\"wrap\",marginVertical:14}}>\n        {[\"All\",\"Active\",\"Scheduled\",\"Used\",\"Expired\",\"Cancelled\"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{backgroundColor:f===filter?\"#99371F\":\"white\",borderRadius:16,padding:11,margin:2}}><Text style={{fontWeight:\"700\",color:f===filter?\"white\":\"#523326\"}}>{f}</Text></TouchableOpacity>)}\n      </View>\n      {!shown.length&&<Text style={s.label}>No matching passes.</Text>}\n      {shown.map(p=><View key={p.id} style={s.card}>\n        <Text style={s.cardVal}>{p.guestName} \u00b7 {stateOf(p)}</Text>\n        <Text style={s.cardLbl}>From {wat(Date.parse(p.validFrom))} to {wat(Date.parse(p.validTo))} WAT</Text>\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} style={s.b} onPress={()=>sendPass(false,p)}><Text style={s.bt}>Share again</Text></TouchableOpacity>}\n        {[\"Active\",\"Scheduled\"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} onPress={()=>cancelPass(p)}><Text style={{color:\"#982331\",paddingTop:20}}>Cancel pass</Text></TouchableOpacity>}\n        <TouchableOpacity disabled={busy} style={s.b} onPress={()=>inviteAgain(p.guestName)}><Text style={s.bt}>Invite again</Text></TouchableOpacity>\n      </View>)}\n    </ScrollView>;\n  }\n"
       ],
       [
         40,
@@ -1001,9 +1201,9 @@ const patch={
         "      <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes \u2192</Text></TouchableOpacity>\n"
       ],
       [
-        48,
-        2,
-        "          <Text style={s.cardLbl}>Valid from (Abuja)</Text>\n          <Text style={s.cardVal}>{wat(Date.parse(result.validFrom))}</Text>\n          <Text style={s.cardLbl}>Valid until (Abuja)</Text>\n          <Text style={s.cardVal}>{wat(Date.parse(result.validTo))}</Text>\n"
+        47,
+        3,
+        "          <Text numberOfLines={1} adjustsFontSizeToFit style={[s.cardVal, { color:\"#92351D\",backgroundColor:\"#FCEDE4\",padding:12,borderRadius:12,textAlign:\"center\",fontSize: 32, letterSpacing: 4, fontWeight: \"800\" }]}>{result.code}</Text>\n          <Text style={s.cardLbl}>Valid from (Abuja)</Text>\n          <Text style={s.cardVal}>{wat(Date.parse(result.validFrom))}</Text>\n          <Text style={s.cardLbl}>Valid until (Abuja)</Text>\n          <Text style={s.cardVal}>{wat(Date.parse(result.validTo))}</Text>\n"
       ],
       [
         51,
@@ -1028,12 +1228,17 @@ const patch={
       [
         68,
         0,
-        "      <Text style={s.label}>Start time \u00b7 Abuja (WAT)</Text>\n      <View style={{flexDirection:\"row\"}}>\n        {[\"Now\",\"Schedule\"].map((label,i)=><TouchableOpacity key={label} onPress={()=>setLater(i===1)} style={{padding:14,backgroundColor:later===(i===1)?\"#F5A623\":\"#fff\",borderRadius:8,marginRight:10}}><Text style={s.bt}>{label}</Text></TouchableOpacity>)}\n      </View>\n      {later&&<View>\n        <Text style={s.label}>Date (YYYY-MM-DD)</Text>\n        <TextInput style={s.i} value={day} onChangeText={setDay} maxLength={10}/>\n        <TouchableOpacity onPress={()=>setDay(wat(Date.now()+86400000).slice(0,10))}><Text style={[s.backT,{paddingVertical:10}]}>Use tomorrow</Text></TouchableOpacity>\n        <Text style={s.label}>Time (24-hour HH:MM)</Text>\n        <TextInput style={s.i} value={time} onChangeText={setTime} maxLength={5}/>\n      </View>}\n"
+        "      <Text style={s.label}>Start time \u00b7 Abuja (WAT)</Text>\n      <View style={{flexDirection:\"row\"}}>\n        {[\"Now\",\"Schedule\"].map((label,i)=><TouchableOpacity key={label} onPress={()=>setLater(i===1)} style={{padding:14,backgroundColor:later===(i===1)?\"#99371F\":\"#fff\",borderRadius:8,marginRight:10}}><Text style={[s.bt,{color:later===(i===1)?\"white\":\"#54251B\"}]}>{label}</Text></TouchableOpacity>)}\n      </View>\n      {later&&<View>\n        <Text style={s.label}>Date (YYYY-MM-DD)</Text>\n        <TextInput style={s.i} value={day} onChangeText={setDay} maxLength={10}/>\n        <TouchableOpacity onPress={()=>setDay(wat(Date.now()+86400000).slice(0,10))}><Text style={[s.backT,{paddingVertical:10}]}>Use tomorrow</Text></TouchableOpacity>\n        <Text style={s.label}>Time (24-hour HH:MM)</Text>\n        <TextInput style={s.i} value={time} onChangeText={setTime} maxLength={5}/>\n      </View>}\n"
       ],
       [
         71,
         1,
         "        <Text style={s.bt}>{busy ? \"\u2026\" : \"Review pass\"}</Text>\n"
+      ],
+      [
+        78,
+        10,
+        "  c: { flex: 1, backgroundColor: \"transparent\", padding: 16, paddingTop: 60 },\n  back: { minHeight:44, justifyContent:\"center\", marginBottom: 6 }, backT: { fontWeight:\"700\", color: \"#99371F\", fontSize: 16 },\n  t: { color: \"#39251F\", fontSize: 25, fontWeight: \"800\", marginBottom: 24 },\n  label: { color: \"#54382D\", fontSize: 14, marginTop: 12, marginBottom: 4 },\n  i: { backgroundColor: \"#fff\", borderWidth:1,borderColor:\"#CEB5A6\", color: \"#39251F\", padding: 14, fontSize: 16, borderRadius: 8 },\n  b: { backgroundColor: \"#99371F\", padding: 18, borderRadius: 12, alignItems: \"center\", marginTop: 24 },\n  bt: { color: \"#fff\", fontSize: 18, fontWeight: \"700\" },\n  card: { backgroundColor: \"#fff\", borderWidth:1,borderColor:\"#E7D1C1\",borderTopWidth:5,borderTopColor:\"#99371F\",borderRadius: 18, padding: 18, marginBottom: 16 },\n  cardLbl: { color: \"#715549\", fontSize: 12, marginTop: 8 },\n  cardVal: { color: \"#39251F\", fontSize: 18, fontWeight: \"600\" }\n"
       ]
     ]
   ]
@@ -1047,7 +1252,7 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M71 Nexus dashboards and resident services installed');
+console.log('M72 Nexus dashboards and resident services installed');
 RES70
 # M60 setup notes (API server only, after deployment):
 # Admin > Residents & Units > Estate services: add a verified directory business,
