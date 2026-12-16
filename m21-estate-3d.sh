@@ -501,8 +501,8 @@ SPONSORS
 node "$sponsors/apply.cjs" "$target"
 rm -rf -- "$sponsors"
 
-# M90 Estate monitoring
-cat > "$target/apps/admin/app/overview/page.tsx" <<'ADMIN90'
+# M91 Estate command centre, includes M90
+cat > "$target/apps/admin/app/overview/page.tsx" <<'ADMIN91'
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -724,8 +724,8 @@ export default function OverviewPage() {
     </div>
   );
 }
-ADMIN90
-cat > "$target/apps/admin/app/incident-map/page.tsx" <<'ADMIN90'
+ADMIN91
+cat > "$target/apps/admin/app/incident-map/page.tsx" <<'ADMIN91'
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -736,6 +736,7 @@ import IncidentActions from "./IncidentActions";
 import Contacts from "./Contacts";
 import Response from "./Response";
 import Replay from "./Replay";
+import Gate91 from "./Gate91";
 import World from "./World";
 import Sidebar from "@/components/Sidebar";
 import { api, errorMessage } from "@/lib/api";
@@ -998,7 +999,7 @@ export default function IncidentMapPage() {
     <div className="flex">
       <Sidebar />
       <main className="map90 flex-1 min-w-0 p-6 space-y-4">
-        <h1 className="text-3xl font-bold text-navy">Estate monitor</h1>
+        <h1 className="text-3xl font-bold text-navy">Nexus Command Centre</h1>
         <div className="watch90"><div><b>{data?rows.length:"—"}</b><p>Reports on page</p></div><div><b>{data?plotted:"—"}</b><p>Located</p></div><div><b>{data?rows.length-plotted:"—"}</b><p>Unmapped</p></div><div><b>{status.startsWith("Last")?positions.filter(p=>p.available).length:"—"}</b><p>Available guards</p></div></div>
         <p className="text-sm">Incident list · checks every 30 seconds while visible · {lastSync?"Last updated "+lastSync:"Waiting for data"}</p>
         {arrival&&<div role="status" className="rounded bg-amber p-3">{arrival} <button className="underline" onClick={()=>notify("")}>Dismiss</button></div>}
@@ -1031,6 +1032,7 @@ export default function IncidentMapPage() {
           ...(guards90?positions:[]).filter(p=>p.lng>=plan.bounds[0]&&p.lng<=plan.bounds[2]&&p.lat>=plan.bounds[1]&&p.lat<=plan.bounds[3]).map(p=>({point:[p.lng,p.lat] as Point,caption:p.name+" · "+(p.available?"Available":"Busy")+" · ±"+Math.ceil(p.accuracy)+" m"}))
         ]}/>}
         {plan && !world && <MapView positions={guards90?positions:[]} key={data?.plan?.updatedAt} plan={plan} rows={reports90?rows:[]} selected={selected} onSelect={setSelected} />}
+        <Gate91/>
         {selected && <section aria-label="Incident details" className="border rounded bg-white p-4 space-y-2">
           <button className="underline" onClick={() => setSelected(undefined)}>Close details</button>
           {detailError && <p role="alert">{detailError}</p>}
@@ -1076,8 +1078,8 @@ export default function IncidentMapPage() {
     </div>
   );
 }
-ADMIN90
-cat > "$target/apps/admin/app/incident-map/viewer.js" <<'ADMIN90'
+ADMIN91
+cat > "$target/apps/admin/app/incident-map/viewer.js" <<'ADMIN91'
 import * as T from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 export function mount(root,plan,onIncident){
@@ -1087,7 +1089,7 @@ export function mount(root,plan,onIncident){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(46,1,.15,size*10);
  const renderer=new T.WebGLRenderer({antialias:true});
  renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
- root.innerHTML=`<div class="nxbar"><button data-op="home">Overview</button><button data-op="top">Overhead</button><button data-op="fit">Expand</button><button data-op="turn">Rotate 45°</button><button data-op="walk">Street view</button><select aria-label="Find a building"><option value="">Find a building</option></select><button data-op="decor">Scenery off</button><select class="focus90" aria-label="Focus on report or guard"><option value="">Find a marker</option></select></div><div class="nxstage"><div class="nxhint"></div><div class="nxmove" hidden><button data-op="left">↶</button><button data-op="forward">Forward</button><button data-op="back">Back</button><button data-op="right">↷</button></div></div><div class="nxinfo" role="status"></div><div class="nxfoot">Illustrative façades, trees, lights and vehicles. Heights come from the plan. Red: reports · Blue: guard check-ins.</div>`;
+ root.innerHTML=`<div class="nxbar"><button data-op="home">Overview</button><button data-op="top">Aerial</button><button data-op="gate">Gate view</button><button data-op="night">Night mode</button><button data-op="fit">Expand</button><button data-op="turn">Rotate 45°</button><button data-op="walk">Street view</button><select aria-label="Find a building"><option value="">Find a building</option></select><button data-op="decor">Scenery off</button><select class="focus90" aria-label="Focus on report or guard"><option value="">Find a marker</option></select></div><div class="nxstage"><div class="nxhint"></div><div class="nxmove" hidden><button data-op="left">↶</button><button data-op="forward">Forward</button><button data-op="back">Back</button><button data-op="right">↷</button></div></div><div class="nxinfo" role="status"></div><div class="nxfoot">Illustrative façades, trees, lights and vehicles. Heights come from the plan. Red: reports · Blue: guard check-ins.</div>`;
  const $=q=>root.querySelector(q),stage=$('.nxstage'),info=$('.nxinfo'),sel=$('select'),canvas=renderer.domElement;
  stage.prepend(canvas);canvas.tabIndex=0;
  const orbit=new OrbitControls(camera,canvas);orbit.maxPolarAngle=1.53;orbit.minDistance=5;orbit.maxDistance=size*2.8;
@@ -1106,6 +1108,7 @@ export function mount(root,plan,onIncident){
    const m=mesh(boxGeo,color,x,y,z,group);m.scale.set(a,b,c);m.rotation.y=angle;return m;
  }
  box(0,-.45,0,size*5,.8,size*5,0xb2cba7);
+ const gates=[];let gateIndex=0,night=false;
  const buildings=[],paths=[],targets=[],outlines=[];
  const outline=new T.LineBasicMaterial({color:0x546779});
  const homeCenter=new T.Vector3();
@@ -1126,7 +1129,8 @@ export function mount(root,plan,onIncident){
        const angle=-Math.atan2(dz,dx),a=(x+u)/2,b=(z+v)/2;
        paths.push({x:a,z:b,angle,len,label:f.label});
        box(a,.01,b,len+1,.1,7,0xd9d7ca,scene,angle);
-       box(a,.09,b,len+1,.1,5.6,0x65727a,scene,angle);
+       box(a,.09,b,len+1,.1,5.6,0x50545a,scene,angle);
+       if(paths.length<180&&len>9)box(a,.156,b,len-3,.012,.095,0xffecbe,scene,angle);
        if(len>12&&paths.length<160){
          const px=a-dz/len*4.8,pz=b+dx/len*4.8;
          if(i%2){
@@ -1152,12 +1156,29 @@ export function mount(root,plan,onIncident){
      const body=new T.Mesh(geo,[roof,wall]);scene.add(body);
      const edges=new T.LineSegments(new T.EdgesGeometry(geo,25),outline);scene.add(edges);outlines.push(edges);
      const center=geo.boundingBox.getCenter(new T.Vector3()),span=geo.boundingBox.getSize(new T.Vector3()).length();
-     const item={body,center,span,f,h};buildings.push(item);targets.push(body);body.userData.item=item;
+     const item={body,center,span,f,h};buildings.push(item);if(f.kind==="gate")gates.push(item);targets.push(body);body.userData.item=item;
      sel.add(new Option(f.label,String(buildings.length-1)));
    }else{
      const [x,z]=point(g.coordinates);const body=box(x,1.6,z,3,3.2,3,0x116957);
-     body.userData.item={body,center:body.position.clone(),span:15,f,h:3};targets.push(body);
+     body.userData.item={body,center:body.position.clone(),span:15,f,h:3};targets.push(body);if(f.kind==="gate")gates.push(body.userData.item);
    }
+ }
+ let frame=0;
+ function stop(){cancelAnimationFrame(frame);frame=0}
+ function fly(to,focus,street=false){
+  stop();
+  const start=performance.now(),from=camera.position.clone(),initial=camera.quaternion.clone();
+  const dest=camera.clone();dest.position.copy(to);dest.lookAt(focus);
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  orbit.enabled=false;
+  function step(now){
+   const t=reduced?1:Math.min(1,Math.max(0,(now-start)/1050)),u=t*t*(3-2*t);
+   camera.position.lerpVectors(from,to,u);camera.quaternion.slerpQuaternions(initial,dest.quaternion,u);
+   if(t<1)frame=requestAnimationFrame(step);
+   else{frame=0;orbit.target.copy(focus);orbit.enabled=!street;if(!street)orbit.update()}
+   draw()
+  }
+  step(start)
  }
  function draw(){renderer.render(scene,camera)}
  function mode(walk){
@@ -1167,19 +1188,21 @@ export function mount(root,plan,onIncident){
  function look(){camera.lookAt(camera.position.x+Math.cos(yaw),camera.position.y+.08,camera.position.z+Math.sin(yaw));draw()}
  function clear(){if(selected&&Array.isArray(selected.body.material))selected.body.material=[roof,wall];selected=null;sel.value=''}
  function overview(){
-   mode(false);clear();orbit.target.copy(homeCenter);camera.position.set(size*.12,size*.66,size*.8);orbit.update();
+   mode(false);clear();fly(new T.Vector3(size*.12,size*.66,size*.8),homeCenter);
    info.textContent=buildings.length+' mapped outlines · Select a building or a marker to inspect it.';draw();
  }
  function inspect(item){
    mode(false);clear();selected=item;
    if(Array.isArray(item.body.material)){item.body.material=[highlight,wall];sel.value=String(buildings.indexOf(item))}
    const r=Math.max(item.span,28);
-   orbit.target.copy(item.center);camera.position.copy(item.center).add(new T.Vector3(.48*r,.88*r,1.15*r));orbit.update();
+   fly(item.center.clone().add(new T.Vector3(.48*r,.88*r,1.15*r)),item.center);
    info.textContent=item.f.label+' · '+item.f.kind+(item.f.heightM?' · '+item.h+' m':' · Height unavailable');draw();
  }
  function action(op){
    if(op==='fit'){const wide=root.classList.toggle('wide90');$('.nxbar [data-op=fit]').textContent=wide?'Collapse':'Expand';return}
-   if(op==='top'){mode(false);clear();orbit.target.copy(homeCenter);camera.position.set(0,size*Math.min(2.7,1.4/Math.min(1,camera.aspect)),size*.001);orbit.update();info.textContent="Overhead · North up";return draw()}
+   if(op==='gate'){if(!gates.length){info.textContent='No gate is marked on this plan.';return}return inspect(gates[gateIndex++%gates.length])}
+   if(op==='night'){night=!night;scene.background.setHex(night?0x17283b:0xcfe5ec);scene.fog.color.copy(scene.background);sun.intensity=night ? .35 : 2.1;wall.emissive.setHex(night?0x392514:0);$('.nxbar [data-op=night]').textContent=night?'Day mode':'Night mode';return draw()}
+   if(op==='top'){mode(false);clear();fly(new T.Vector3(0,size*Math.min(2.7,1.4/Math.min(1,camera.aspect)),size*.001),homeCenter);info.textContent="Overhead · North up";return draw()}
    if(op==='home')return overview();
    if(op==='decor'){decor.visible=!decor.visible;$('.nxbar [data-op=decor]').textContent='Scenery '+(decor.visible?'on':'off');return draw()}
    if(op==='walk'){
@@ -1187,9 +1210,10 @@ export function mount(root,plan,onIncident){
      const target=selected?.center||orbit.target;
      const dist=p=>Math.hypot(p.x-target.x,p.z-target.z);
      const road=[...paths].sort((a,b)=>dist(a)-dist(b))[0];
-     mode(true);camera.position.set(road.x,1.85,road.z);yaw=-road.angle;
-     info.textContent='Virtual street view · '+road.label;return look();
+     mode(true);yaw=-road.angle;fly(new T.Vector3(road.x,1.85,road.z),new T.Vector3(road.x+Math.cos(yaw),1.93,road.z+Math.sin(yaw)),true);
+     info.textContent='Virtual street view · '+road.label;return;
    }
+   if(frame)return;
    if(walking){
      if(op==='turn'||op==='left'||op==='right')yaw+=op==='left'?-.32:op==='turn'?Math.PI/4:.32;
      else if(op==='forward'||op==='back'){
@@ -1200,21 +1224,21 @@ export function mount(root,plan,onIncident){
      }
      look();
    }else if(op==='turn'){
-     camera.position.sub(orbit.target).applyAxisAngle(new T.Vector3(0,1,0),Math.PI/4).add(orbit.target);orbit.update();draw();
+     fly(camera.position.clone().sub(orbit.target).applyAxisAngle(new T.Vector3(0,1,0),Math.PI/4).add(orbit.target),orbit.target.clone());
    }
  }
  const controls=new AbortController(),listen=(el,name,fn)=>el.addEventListener(name,fn,{signal:controls.signal});
  listen(document,'keydown',ev=>{if(ev.key==='Escape'&&root.classList.contains('wide90'))action('fit')});
  listen($('.focus90'),'change',ev=>{
   const m=markers90[Number(ev.target.value)-1];if(!m)return;
-  const [x,z]=point(m.point);mode(false);clear();orbit.target.set(x,2,z);camera.position.set(x+12,60,z+34);orbit.update();info.textContent=m.caption;draw();
+  const [x,z]=point(m.point);mode(false);clear();fly(new T.Vector3(x+12,60,z+34),new T.Vector3(x,2,z));info.textContent=m.caption;draw();
   if(m.incident){if(root.classList.contains('wide90'))action('fit');onIncident(m.incident)}
  });
  listen(root,'click',ev=>{if(ev.target.dataset.op)action(ev.target.dataset.op)});
  listen(sel,'change',()=>sel.value===''?overview():inspect(buildings[Number(sel.value)]));
  listen(canvas,'keydown',ev=>{const op={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'forward',ArrowDown:'back'}[ev.key];if(op&&walking){ev.preventDefault();action(op)}});
  listen(canvas,'pointerdown',ev=>{down={x:ev.clientX,y:ev.clientY,last:ev.clientX};canvas.setPointerCapture(ev.pointerId)});
- listen(canvas,'pointermove',ev=>{if(walking&&down){yaw+=(down.last-ev.clientX)*.008;down.last=ev.clientX;look()}});
+ listen(canvas,'pointermove',ev=>{if(walking&&down&&!frame){yaw+=(down.last-ev.clientX)*.008;down.last=ev.clientX;look()}});
  listen(canvas,'pointercancel',()=>down=null);
  listen(canvas,'pointerup',ev=>{
    const start=down;down=null;
@@ -1229,7 +1253,7 @@ export function mount(root,plan,onIncident){
  });
  orbit.addEventListener('change',draw);
  const resize=new ResizeObserver(()=>{const width=stage.clientWidth,height=stage.clientHeight;if(!width||!height)return;camera.aspect=width/height;camera.updateProjectionMatrix();renderer.setSize(width,height,false);draw()});
- resize.observe(stage);overview();
+ resize.observe(stage);camera.position.set(0,size*1.45,size*.001);camera.lookAt(homeCenter);overview();
  function update(markers){
    if(pins.children.some(o=>!o.userData.incident&&o.userData.caption===info.textContent)&&!markers.some(m=>m.caption===info.textContent))info.textContent="Guard check-in changed or expired.";
    if(JSON.stringify(markers90)===JSON.stringify(markers))return;
@@ -1248,15 +1272,66 @@ export function mount(root,plan,onIncident){
    draw();
  }
  function dispose(){
-   resize.disconnect();controls.abort();orbit.dispose();
+   stop();resize.disconnect();controls.abort();orbit.dispose();
    scene.traverse(obj=>obj.geometry?.dispose());materials.forEach(m=>m.dispose());
    for(const m of [wall,roof,highlight,outline,tex,renderer])m.dispose();
    root.replaceChildren();
  }
  return {update,dispose};
 }
-ADMIN90
-cat > "$target/apps/admin/components/Sidebar.tsx" <<'ADMIN90'
+ADMIN91
+cat > "$target/apps/admin/app/incident-map/Gate91.tsx" <<'ADMIN91'
+"use client";
+import {useEffect,useState} from "react";
+import {api} from "@/lib/api";
+type Event91={at:number;direction:string;vehicle:boolean;unit:string};
+type Visit91={enteredAt?:string;checkOutAt?:string;vehiclePlate?:string;unit?:{displayName?:string}};
+const time91=(at:number)=>new Date(at).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})+" WAT";
+export default function Gate91(){
+ const [rows,set]=useState<Event91[]>([]),[stamp,stampSet]=useState(0),[failed,fail]=useState(false);
+ const [cars,filter]=useState(false),[replay,freeze]=useState<Event91[]|null>(null),[i,seek]=useState(0),[playing,play]=useState(false);
+ useEffect(()=>{
+  let active=true,busy=false,ac=new AbortController();
+  async function load(){
+   if(document.hidden||busy)return;
+   busy=true;ac=new AbortController();const timeout=setTimeout(()=>ac.abort(),15000);
+   try{
+    const r=await api<{data:Visit91[]}>("/visits?page=1&pageSize=100",{signal:ac.signal,cache:"no-store"});
+    if(!active)return;
+    const events:Event91[]=[];
+    for(const visit of r.data)for(const [direction,date] of [["Entry",visit.enteredAt],["Exit",visit.checkOutAt]] as const){
+     if(date&&Number.isFinite(Date.parse(date)))events.push({direction,at:Date.parse(date),vehicle:!!visit.vehiclePlate?.trim(),unit:visit.unit?.displayName||"Unit not listed"});
+    }
+    set(events.sort((a,b)=>a.at-b.at));stampSet(Date.now());fail(false);
+   }catch{if(active){fail(true);set([]);freeze(null);play(false)}}
+   finally{busy=false;clearTimeout(timeout)}
+  }
+  void load();const timer=setInterval(load,30000);document.addEventListener("visibilitychange",load);
+  return ()=>{active=false;ac.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)}
+ },[]);
+ useEffect(()=>{
+  if(!playing||!replay)return;
+  if(i>=replay.length-1){play(false);return}
+  const t=setTimeout(()=>seek(n=>n+1),2200);return ()=>clearTimeout(t)
+ },[playing,i,replay]);
+ const feed=rows.filter(r=>!cars||r.vehicle),shown=replay??feed,at=replay?i:shown.length-1,e=shown[at];
+ function jump(n:number){play(false);if(!replay)freeze(feed);seek(n)}
+ return <section className="gate91" aria-label="Gate activity">
+ <header><div><small>{replay?"RECORDED PLAYBACK":"GATE ACTIVITY"}</small><h2>{cars?"Visits with a plate":"Entry and exit log"}</h2></div>
+ <label><input type="checkbox" checked={cars} onChange={ev=>{filter(ev.target.checked);freeze(null);play(false)}}/> Plate recorded</label></header>
+ <p>{failed?"Gate log unavailable.":!stamp?"Checking gate log…":"From the latest 100 visits · "+(replay?"Frozen for playback":"Checked "+time91(stamp))}</p>
+ {e?<><div className="event91"><strong>{e.direction} · {e.unit}</strong><span>{e.vehicle?"Plate recorded":"No plate recorded"} · {time91(e.at)}</span></div>
+ <input type="range" aria-label="Recorded gate event" min="0" max={shown.length-1} value={at} onChange={ev=>jump(Number(ev.target.value))}/>
+ <footer><button disabled={!at} onClick={()=>jump(at-1)}>Previous</button>
+ <button disabled={shown.length<2} onClick={()=>{if(!replay)freeze(feed);if(at===shown.length-1)seek(0);play(!playing)}}>{playing?"Pause":at===shown.length-1?"Replay":"Play"}</button>
+ <button disabled={at>=shown.length-1} onClick={()=>jump(at+1)}>Next</button>
+ <span>{at+1} / {shown.length}</span>{replay&&<button onClick={()=>{play(false);freeze(null)}}>Return to latest</button>}</footer>
+ </>:!failed&&!!stamp&&<p>No matching entries or exits.</p>}
+ <p>Events play in order, not at actual speed. No vehicle locations or camera footage.</p>
+ </section>
+}
+ADMIN91
+cat > "$target/apps/admin/components/Sidebar.tsx" <<'ADMIN91'
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -1292,8 +1367,8 @@ export default function Sidebar() {
     </aside>
   );
 }
-ADMIN90
-cat > "$target/apps/admin/app/globals.css" <<'ADMIN90'
+ADMIN91
+cat > "$target/apps/admin/app/globals.css" <<'ADMIN91'
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -1446,4 +1521,11 @@ main :is(section,article) label{font-weight:600}
 .map90 .nxworld{background:#402219;border-color:#402219}.map90 .nxworld button,.map90 .nxworld select{background:#633727;color:white;border-color:#a5735d}.map90 .nxworld button:hover,.map90 .nxworld button:active{background:white;color:#402219}.map90 .nxworld .nxbar button:first-child{background:#ffe2ce;color:#402219}
 .map90 .wide90{position:fixed;inset:0;z-index:9999;border-radius:0;overflow:auto;margin:0!important;display:flex;flex-direction:column}.map90 .wide90 .nxstage{flex:1;min-height:260px}.map90 .nxinfo,.map90 .nxfoot{color:#fff0e4}
 @media(max-width:800px){.group90{display:none}.map90{padding:12px}.app-sidebar nav>div{flex:0 0 auto}.map90 .nxbar>*{font-size:13px!important}}
-ADMIN90
+
+.map90 .gate91{border:1px solid #e8cdbb;background:#fffaf6;padding:20px;color:#422319}
+.gate91 header,.gate91 footer,.event91{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.gate91 small{letter-spacing:.15em;font-weight:800;color:#983820}.gate91 h2{font-weight:750;font-size:21px}
+.gate91 p{font-size:13px;margin:9px 0;color:#704b3b}.event91{background:#422319;border-radius:14px;padding:16px;color:white}.event91 span{color:#ffe0c7;font-size:14px}
+.gate91 input{accent-color:#963e24}.gate91 input[type=range]{width:100%;margin:16px 0}.gate91 footer{justify-content:flex-start}
+.gate91 button{background:#943b23;color:white;border-radius:12px;padding:11px 16px}.gate91 button:disabled{opacity:.48}.gate91 button:active{background:white;color:#402219}
+ADMIN91
