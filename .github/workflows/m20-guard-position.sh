@@ -6323,3 +6323,397 @@ AAAASUVORK5CYII=
 FINGER88
   fi
 done
+
+# M89 signed QR on visitor receipt
+resident="$target/apps/mobile-resident"
+if [ -f "$resident/package.json" ]; then
+node - "$resident" <<'DEPS89'
+const fs=require("fs"),file=process.argv[2]+"/package.json",p=JSON.parse(fs.readFileSync(file));
+Object.assign(p.dependencies,{"qrcode-generator":"1.4.4","react-native-svg":"15.2.0","expo-sharing":"12.0.1"});
+fs.writeFileSync(file,JSON.stringify(p,null,2)+"\n")
+DEPS89
+cat > "$resident/src/screens/CreatePassScreen.tsx" <<'PASS89'
+import Svg,{Path} from "react-native-svg";
+import * as Sharing89 from "expo-sharing";
+import {useMemo} from "react";
+function matrix89(raw:string){
+ try{
+  const signed=JSON.parse(raw);
+  if(!signed.payload?.passId||!signed.sig)return null;
+  const q=require("qrcode-generator")(0,"M");
+  q.addData(raw.replace(/[^\x20-\x7e]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")),"Byte");
+  q.make();
+  const n=q.getModuleCount();
+  let path="";
+  for(let y=0;y<n;y++)for(let x=0;x<n;){
+    if(!q.isDark(y,x)){x++;continue}
+    const start=x++;
+    while(x<n&&q.isDark(y,x))x++;
+    path+="M"+(start+4)+" "+(y+4)+"h"+(x-start)+"v1H"+(start+4)+"z";
+  }
+  return {path,size:n+8};
+ }catch{return null}
+}
+function pdf89(raw:string){
+ const q=matrix89(raw);
+ return q?'<svg xmlns="http://www.w3.org/2000/svg" style="width:240px;max-width:100%;height:auto;display:block;margin:auto" viewBox="0 0 '+q.size+' '+q.size+'"><rect width="100%" height="100%" fill="white"/><path d="'+q.path+'" fill="black"/></svg>':'';
+}
+function GateQR({raw}:{raw:string}){
+ const q=useMemo(()=>matrix89(raw),[raw]);
+ return q?<View style={{alignItems:"center",marginTop:10}}>
+ <Text style={{color:"#592D20",fontWeight:"700"}}>Show this QR at the gate</Text>
+ <View accessible accessibilityLabel="Visitor QR code" style={{backgroundColor:"white",width:"100%",maxWidth:330,aspectRatio:1}}>
+ <Svg width="100%" height="100%" viewBox={"0 0 "+q.size+" "+q.size}><Path d={q.path} fill="black"/></Svg></View></View>:<Text>QR unavailable. Use the gate code below.</Text>
+}
+import {notify,Panel as Dialog88,useBack88} from "./Panel88";
+import {Heading,Panel,note83} from "./Press82";
+import * as Print from "expo-print";
+import * as Files from "expo-file-system";
+import {ImageBackground as Paper, ScrollView as Sheet} from "react-native";
+import { useState, useEffect, useRef } from "react";
+import { TouchableOpacity } from "./Press82";
+import { View, Text, TextInput, StyleSheet, Alert, ScrollView, Linking, Share } from "react-native";
+import { api } from "../api";
+
+function wat(ms:number){
+  return new Date(ms+3600000).toISOString().slice(0,16).replace("T"," ");
+}
+function startAt(day:string,time:string){
+  const value=day+" "+time;
+  const ms=Date.parse(day+"T"+time+":00+01:00");
+  return Number.isFinite(ms)&&wat(ms)===value?ms:NaN;
+}
+
+export default function CreatePassScreen(props:Parameters<typeof Content>[0]){
+ return <Paper source={require("./ivory.png")} style={{flex:1,backgroundColor:"#FFF9F3"}}><Content {...props}/></Paper>;
+}
+function Content({ onBack }: { onBack: () => void }) {
+  const [me, setMe] = useState<any>(null);
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  const [purpose, setPurpose] = useState("");
+  const [later,setLater]=useState(false);
+  const [day,setDay]=useState(()=>wat(Date.now()+86400000).slice(0,10));
+  const [time,setTime]=useState("09:00");
+  const [hoursValid, setHoursValid] = useState("4");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<any>(null);
+
+  useEffect(() => { api("/me").then(setMe).catch(() => {}); }, []);
+
+  type Entry={id:string;visitorName:string;enteredAt:string;checkOutAt:string|null};
+  const [entries,setEntries]=useState<Entry[]|null>(null);
+  const [openOnly,setOpenOnly]=useState(false);
+  const [search,setSearch]=useState("");
+  const [returning,setReturning]=useState(false);
+  function inviteAgain(name:string){
+    function prepare(){
+      setGuestName(name.trim());setGuestPhone("");setPurpose("");
+      setLater(false);setDay(wat(Date.now()+86400000).slice(0,10));
+      setTime("09:00");setHoursValid("4");setResult(null);
+      setEntries(null);setHistory(null);setSearch("");setFilter("All");setOpenOnly(false);
+      setReturning(true);
+    }
+    if(guestName||guestPhone||purpose||later||hoursValid!=="4"){
+      notify("Start a new invitation?", "Replace the current form with a new invitation for "+name+"? Existing passes stay unchanged.",[
+        {text:"Keep form",style:"cancel"},{text:"Start new",onPress:prepare}
+      ]);
+    }else prepare();
+  }
+  const [asOf,setAsOf]=useState("");
+  async function activity(){
+    setBusy(true);
+    try {
+      const rows=await api<Entry[]>("/visits/mine");
+      if(!Array.isArray(rows)) throw new Error();
+      setEntries(rows);setAsOf(wat(Date.now()));
+    }catch{notify("Could not refresh visitor activity","Check your connection and try again. Any previous results may be outdated.");}
+    finally{setBusy(false);}
+  }
+  const [history,setHistory]=useState<any[]|null>(null);
+  const [filter,setFilter]=useState("All");
+  function stateOf(p:any){
+    if(p.used) return "Used";
+    if(p.status==="REVOKED") return "Cancelled";
+    if(p.status!=="ACTIVE" || !(Date.parse(p.validTo)>Date.now())) return "Expired";
+    return Date.parse(p.validFrom)<=Date.now()?"Active":"Scheduled";
+  }
+  async function loadPasses(){
+    setBusy(true);
+    try { setHistory(await api<any[]>("/passes")); setResult(null); }
+    catch { notify("Could not load passes","Check your connection and try again."); }
+    finally {setBusy(false);}
+  }
+  function cancelPass(p:any){
+    notify("Cancel visitor pass?", "Cancel the pass for "+p.guestName+"? This cannot be undone.",[
+      {text:"Keep pass",style:"cancel"},
+      {text:"Cancel pass",style:"destructive",onPress:async()=>{
+        setBusy(true);
+        try {
+          const reply=await api<{status:string}>("/passes/"+encodeURIComponent(p.id)+"/revoke",{method:"POST",body:"{}"});
+          if(reply.status!=="REVOKED") throw new Error();
+          setHistory(old=>old?.map(item=>item.id===p.id?{...item,status:"REVOKED"}:item)??null);
+          notify("Pass cancelled");
+        } catch {notify("Cancellation not confirmed","Refresh your passes before trying again.");}
+        finally {setBusy(false);}
+      }}
+    ]);
+  }
+
+  const [selectedUnit,choose]=useState("");
+  const allowed=(me?.household??[]).filter((h:any)=>h.permissions?.createPass!==false);
+  const unitName=(h:any)=>[h.unit.block,h.unit.label].filter(Boolean).join(" ");
+  const [review,setReview]=useState<{unitId:string;start:number;hours:number}|null>(null);
+  const issuing=useRef(false);
+  function submit() {
+    const unitId=allowed.length===1?allowed[0].unit.id:allowed.find((h:any)=>h.unit.id===selectedUnit)?.unit.id;
+    if (!unitId) { notify("Visitor pass",allowed.length?"Choose your unit.":"No eligible unit found. Check with your estate admin."); return; }
+    if (!guestName.trim()) { notify("Missing", "Guest name required."); return; }
+    const hours = Number(hoursValid);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return notify("Enter 1 to 720 hours.");
+    const now = later?startAt(day.trim(),time.trim()):Date.now();
+    if(later&&(!Number.isFinite(now)||now<=Date.now())) return notify("Choose a future start","Use YYYY-MM-DD and 24-hour HH:MM in Abuja time.");
+    if(guestName.trim().length>120||purpose.length>300) return notify("Use up to 120 characters for the name and 300 for the purpose.");
+    setReview({unitId,start:now,hours});
+  }
+
+  async function issue(){
+    if(!review||issuing.current)return;
+    const {unitId,start,hours}=review;
+    if(later&&start<=Date.now()){
+      setReview(null);notify("Start time has passed","Choose a new time and review again.");return;
+    }
+    const now=later?start:Date.now();
+    issuing.current=true;
+    setBusy(true);
+    try {
+      const res = await api<any>("/passes", {
+        method: "POST",
+        body: JSON.stringify({
+          unitId, guestName: guestName.trim(),
+          guestPhone: guestPhone.trim() || undefined,
+          purpose: purpose || undefined,
+          validFrom: new Date(now).toISOString(),
+          validTo: new Date(now + hours * 3600_000).toISOString()
+        })
+      });
+      setResult(res);
+    } catch { notify("Pass not confirmed","Check My visitor passes before trying again to avoid creating a duplicate."); }
+    finally { setReview(null); issuing.current=false; setBusy(false); }
+  }
+
+  useBack88(()=>{if(busy||saving)return true;if(review){setReview(null);return true}if(entries!==null){setEntries(null);return true}if(history!==null){setHistory(null);return true}return false});
+  const savingPdf=useRef(false);
+  const [saving,setSaving]=useState(false);
+  async function download(selected:any,share=false){
+    if(savingPdf.current)return;
+    savingPdf.current=true;setSaving(true);
+    let temp="",dest="",complete=false;
+    try{
+      const fs=Files.StorageAccessFramework;
+      const folder=share?{granted:true,directoryUri:""}:await fs.requestDirectoryPermissionsAsync();
+      if(!folder.granted)return;
+      const p=await api<any>("/passes/"+encodeURIComponent(selected.id));
+      if(!["Active","Scheduled"].includes(stateOf(p))||!/^\d{6}$/.test(p.code))
+        return notify("Receipt unavailable","Only active or scheduled passes can be downloaded. Refresh My visitor passes.");
+      const file=await Print.printToFileAsync({html:receiptHtml(p)});
+      temp=file.uri;
+      if(share){
+        if(!matrix89(p.qrPayload))return notify("QR unavailable","Share the six-digit code instead.");
+        if(!await Sharing89.isAvailableAsync())return notify("Sharing unavailable","Download the PDF instead.");
+        await Sharing89.shareAsync(temp,{mimeType:"application/pdf",dialogTitle:"Share visitor QR receipt"});return;
+      }
+      const data=await Files.readAsStringAsync(temp,{encoding:Files.EncodingType.Base64});
+      const name="Nexus-Visitor-"+Date.now();
+      dest=await fs.createFileAsync(folder.directoryUri,name,"application/pdf");
+      await fs.writeAsStringAsync(dest,data,{encoding:Files.EncodingType.Base64});
+      complete=true;
+      notify("Receipt saved",name+".pdf is in the folder you selected.");
+    }catch{notify("Could not save receipt","Check your connection and choose a writable folder such as a subfolder of Documents. You can retry without creating another pass.");}
+    finally{
+      if(temp&&share){const uri=temp;setTimeout(()=>{void Files.deleteAsync(uri,{idempotent:true}).catch(()=>{})},300000)}
+      if(temp&&!share)await Files.deleteAsync(temp,{idempotent:true}).catch(()=>{});
+      if(dest&&!complete)await Files.deleteAsync(dest,{idempotent:true}).catch(()=>{});
+      savingPdf.current=false;setSaving(false);
+    }
+  }
+  const pdfButton=(p:any)=><><TouchableOpacity disabled={busy||saving} style={s.b} onPress={()=>download(p,true)}><Text style={s.bt}>Share QR receipt</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" disabled={saving||busy} onPress={()=>download(p)} style={[s.b,{backgroundColor:"#166647",marginTop:10}]}><Text style={s.bt}>{saving?"Preparing receipt…":"Download receipt (PDF)"}</Text></TouchableOpacity></>;
+
+  async function sendPass(whatsapp: boolean, selected=result) {
+    try {
+      const pass = await api<any>("/passes/" + encodeURIComponent(selected.id));
+      if (!["Active","Scheduled"].includes(stateOf(pass)) || !(Date.parse(pass.validTo) > Date.now()) || !/^\d{6}$/.test(pass.code))
+        return notify("Pass unavailable", "Check the pass status before sharing.");
+      const message = `Nexus visitor pass for ${pass.guestName}. Gate code: ${pass.code}. Valid from ${wat(Date.parse(pass.validFrom))} until ${wat(Date.parse(pass.validTo))} WAT (Abuja). Show this to the guard. Please do not forward it.`;
+      if (whatsapp) await Linking.openURL("whatsapp://send?text=" + encodeURIComponent(message));
+      else await Share.share({ message });
+    } catch {
+      notify("Could not share", "Check your connection and try again, or use the other sharing option.");
+    }
+  }
+
+  if(review) return <ScrollView key="review" style={s.c} contentContainerStyle={{paddingBottom:110}}>
+    <Heading n={8} group="VISITOR ACCESS">Review visitor pass</Heading>
+    <View style={s.card}>
+      <Text style={s.cardLbl}>Unit</Text><Text style={s.cardVal}>{unitName(allowed.find((h:any)=>h.unit.id===review.unitId))}</Text>
+      <Text style={s.cardLbl}>Guest</Text><Text style={s.cardVal}>{guestName.trim()}</Text>
+      {!!guestPhone.trim()&&<Text style={s.cardVal}>{guestPhone.trim()}</Text>}
+      {!!purpose.trim()&&<Text style={s.cardVal}>{purpose.trim()}</Text>}
+      <Text style={s.cardLbl}>Starts · Abuja (WAT)</Text>
+      <Text style={s.cardVal}>{later?wat(review.start):"When you confirm"}</Text>
+      <Text style={s.cardLbl}>Duration</Text>
+      <Text style={s.cardVal}>{review.hours} {review.hours===1?"hour":"hours"}</Text>
+      <Text style={s.cardLbl}>{later?"Expires":"Estimated expiry"} · Abuja (WAT)</Text>
+      <Text style={s.cardVal}>{wat(review.start+review.hours*3600000)}</Text>
+    </View>
+    <Text style={s.label}>This creates a single-use pass. You choose who to share it with afterwards.</Text>
+    <TouchableOpacity style={s.b} disabled={busy} onPress={issue}><Text style={s.bt}>{busy?"Creating…":"Confirm and create pass"}</Text></TouchableOpacity>
+    <TouchableOpacity style={{paddingVertical:24}} disabled={busy} onPress={()=>setReview(null)}><Text style={s.backT}>← Edit details</Text></TouchableOpacity>
+  </ScrollView>;
+
+  if(entries!==null){
+    const rows=entries.filter(e=>(!openOnly||!e.checkOutAt)&&e.visitorName.toLowerCase().includes(search.trim().toLowerCase()));
+    return <ScrollView key={entries!==null?"activity":"history"} style={s.c} contentContainerStyle={{paddingBottom:110}}>
+      <TouchableOpacity disabled={busy} style={s.back} onPress={()=>setEntries(null)}><Text style={s.backT}>← Back</Text></TouchableOpacity>
+      <Heading n={8} group="VISITOR ACCESS">Visitor activity</Heading>
+      <Text style={s.label}>Your last 100 recorded entries · Abuja time</Text>
+      <Text style={s.label}>Last refreshed {asOf} WAT</Text>
+      <TouchableOpacity disabled={busy} onPress={activity} style={s.b}><Text style={s.bt}>{busy?"Refreshing…":"Refresh"}</Text></TouchableOpacity>
+      <TouchableOpacity style={{paddingVertical:18}} onPress={()=>setOpenOnly(!openOnly)}><Text style={s.backT}>{openOnly?"Show all visits":"Show only visits without checkout"}</Text></TouchableOpacity>
+      <TextInput style={s.i} placeholder="Search visitor names" accessibilityLabel="Search visitor names" value={search} onChangeText={setSearch}/>
+      {!rows.length&&<Text style={s.label}>{search.trim()?"No matching visitors.":openOnly?"No missing checkouts in these records.":"No entries recorded yet."}</Text>}
+      {rows.map(e=><View key={e.id} style={s.card}>
+        <Text style={s.cardVal}>{e.visitorName}</Text>
+        <Text style={s.cardLbl}>Entered: {wat(Date.parse(e.enteredAt))}</Text>
+        <Text style={s.cardLbl}>{e.checkOutAt?"Checked out: "+wat(Date.parse(e.checkOutAt)):"No checkout recorded"}</Text>
+        <TouchableOpacity disabled={busy} style={s.b} onPress={()=>inviteAgain(e.visitorName)}><Text style={s.bt}>Invite again</Text></TouchableOpacity>
+      </View>)}
+    </ScrollView>;
+  }
+  if(history!==null){
+    const shown=history.filter(p=>filter==="All"||stateOf(p)===filter);
+    return <ScrollView key={entries!==null?"activity":"history"} style={s.c} contentContainerStyle={{paddingBottom:110}}>
+      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
+      <Heading n={8} group="VISITOR ACCESS">My visitor passes</Heading>
+      <TouchableOpacity disabled={busy} style={s.back} onPress={activity}><Text style={s.backT}>Visitor activity →</Text></TouchableOpacity>
+      <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?"Updating…":"Refresh recent passes"}</Text></TouchableOpacity>
+      <View style={{flexDirection:"row",flexWrap:"wrap",marginVertical:14}}>
+        {["All","Active","Scheduled","Used","Expired","Cancelled"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{backgroundColor:f===filter?"#99371F":"white",borderRadius:16,padding:11,margin:2}}><Text style={{fontWeight:"700",color:f===filter?"white":"#523326"}}>{f}</Text></TouchableOpacity>)}
+      </View>
+      {!shown.length&&<Text style={s.label}>No matching passes.</Text>}
+      {shown.map(p=><View key={p.id} style={s.card}>
+        <Text style={s.cardVal}>{p.guestName} · {stateOf(p)}</Text>
+        <Text style={s.cardLbl}>From {wat(Date.parse(p.validFrom))} to {wat(Date.parse(p.validTo))} WAT</Text>
+        {["Active","Scheduled"].includes(stateOf(p))&&pdfButton(p)}
+        {["Active","Scheduled"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} style={s.b} onPress={()=>sendPass(false,p)}><Text style={s.bt}>Share again</Text></TouchableOpacity>}
+        {["Active","Scheduled"].includes(stateOf(p))&&<TouchableOpacity disabled={busy} onPress={()=>cancelPass(p)}><Text style={{color:"#982331",paddingTop:20}}>Cancel pass</Text></TouchableOpacity>}
+        <TouchableOpacity disabled={busy} style={s.b} onPress={()=>inviteAgain(p.guestName)}><Text style={s.bt}>Invite again</Text></TouchableOpacity>
+      </View>)}
+    </ScrollView>;
+  }
+  if (result) {
+    return (
+      <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>
+        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes →</Text></TouchableOpacity>
+        <TouchableOpacity onPress={onBack} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
+        <View style={{alignItems:"center",marginBottom:18}}>
+          <Text style={{color:"#77301E",fontWeight:"800",letterSpacing:2}}>VISITOR PASS RECEIPT</Text>
+          <Text style={{marginVertical:10,backgroundColor:"#166647",color:"white",borderRadius:30,width:60,lineHeight:60,textAlign:"center",fontSize:36,fontWeight:"800"}}>✓</Text>
+          <Text accessibilityRole="header" style={{color:"#166647",fontSize:24,fontWeight:"800"}}>Pass created</Text>
+        </View>
+        <View style={s.card}>
+          <Text style={s.cardLbl}>Guest</Text>
+          <Text style={s.cardVal}>{result.guestName}</Text>
+          <GateQR raw={result.qrPayload}/><Text style={s.cardLbl}>Manual gate code</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[s.cardVal, { color:"#92351D",backgroundColor:"#FCEDE4",padding:12,borderRadius:12,textAlign:"center",fontSize: 32, letterSpacing: 4, fontWeight: "800" }]}>{result.code}</Text>
+          <Text style={s.cardLbl}>Valid from (Abuja)</Text>
+          <Text style={s.cardVal}>{wat(Date.parse(result.validFrom))}</Text>
+          <Text style={s.cardLbl}>Valid until (Abuja)</Text>
+          <Text style={s.cardVal}>{wat(Date.parse(result.validTo))}</Text>
+        </View>
+        {pdfButton(result)}
+        <Text style={s.label}>Save this single-use code privately. The guard will verify it at the gate.</Text>
+        <TouchableOpacity style={s.b} onPress={() => sendPass(true)}>
+          <Text style={s.bt}>Share via WhatsApp</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.b} onPress={() => sendPass(false)}>
+          <Text style={s.bt}>Share via Telegram or other apps</Text>
+        </TouchableOpacity>
+        <Text style={s.label}>Select only your visitor before sending.</Text>
+      </ScrollView>
+    );
+  }
+
+  return (
+    <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>
+        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes →</Text></TouchableOpacity>
+      <TouchableOpacity onPress={onBack} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
+      <TouchableOpacity disabled={busy} style={s.back} onPress={activity}><Text style={s.backT}>Visitor activity →</Text></TouchableOpacity>
+      <Heading n={8} group="VISITOR ACCESS">{returning?"Invite again":"New guest pass"}</Heading>
+      {allowed.length>1&&<Text style={s.label}>Choose your unit</Text>}
+      {allowed.map((h:any)=><TouchableOpacity key={h.id} style={s.back} onPress={()=>choose(h.unit.id)}><Text style={s.backT}>{allowed.length===1||selectedUnit===h.unit.id?"✓ ":"○ "}{unitName(h)}</Text></TouchableOpacity>)}
+      {returning&&<Text style={s.label}>Only the name was copied. Review the start time and duration, then tap Review pass. Any existing pass stays unchanged.</Text>}
+      <Panel title="Visitor details"><Text style={s.label}>Guest name</Text>
+      <TextInput value={guestName} onChangeText={setGuestName} style={s.i} />
+      <Text style={s.label}>Phone (optional)</Text>
+      <TextInput value={guestPhone} onChangeText={setGuestPhone} keyboardType="phone-pad" style={s.i} />
+      <Text style={s.label}>Purpose (optional)</Text>
+      <TextInput value={purpose} onChangeText={setPurpose} style={s.i} />
+      </Panel><Panel title="Visit schedule"><Text style={s.label}>Start time · Abuja (WAT)</Text>
+      <View style={{flexDirection:"row"}}>
+        {["Now","Schedule"].map((label,i)=><TouchableOpacity key={label} onPress={()=>setLater(i===1)} style={{padding:14,backgroundColor:later===(i===1)?"#99371F":"#fff",borderRadius:8,marginRight:10}}><Text style={[s.bt,{color:later===(i===1)?"white":"#54251B"}]}>{label}</Text></TouchableOpacity>)}
+      </View>
+      {later&&<View>
+        <Text style={s.label}>Date (YYYY-MM-DD)</Text>
+        <TextInput style={s.i} value={day} onChangeText={setDay} maxLength={10}/>
+        <TouchableOpacity onPress={()=>setDay(wat(Date.now()+86400000).slice(0,10))}><Text style={[s.backT,{paddingVertical:10}]}>Use tomorrow</Text></TouchableOpacity>
+        <Text style={s.label}>Time (24-hour HH:MM)</Text>
+        <TextInput style={s.i} value={time} onChangeText={setTime} maxLength={5}/>
+      </View>}
+      <Text style={s.label}>Valid for (hours)</Text>
+      <TextInput value={hoursValid} onChangeText={setHoursValid} keyboardType="number-pad" style={s.i} />
+      </Panel><TouchableOpacity style={s.b} onPress={submit} disabled={busy}>
+        <Text style={s.bt}>{busy ? "…" : "Review pass"}</Text>
+      </TouchableOpacity>
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  c: { flex: 1, backgroundColor: "transparent", padding: 16, paddingTop: 60 },
+  back: { minHeight:44, justifyContent:"center", marginBottom: 6 }, backT: { fontWeight:"700", color: "#99371F", fontSize: 16 },
+  t: { color: "#39251F", fontSize: 25, fontWeight: "800", marginBottom: 24 },
+  label: { color: "#54382D", fontSize: 14, marginTop: 12, marginBottom: 4 },
+  i: { backgroundColor: "#fff", borderWidth:1,borderColor:"#CEB5A6", color: "#39251F", padding: 14, fontSize: 16, borderRadius: 8 },
+  b: { backgroundColor: "#99371F", padding: 18, borderRadius: 12, alignItems: "center", marginTop: 24 },
+  bt: { color: "#fff", fontSize: 18, fontWeight: "700" },
+  card: { backgroundColor: "#fff", borderWidth:1,borderColor:"#E7D1C1",borderTopWidth:5,borderTopColor:"#99371F",borderRadius: 18, padding: 18, marginBottom: 16 },
+  cardLbl: { color: "#715549", fontSize: 12, marginTop: 8 },
+  cardVal: { color: "#39251F", fontSize: 18, fontWeight: "600" }
+});
+
+function receiptHtml(p:any){
+ const escape=(v:string)=>String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+ return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+ @page{margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ body{margin:0;background:#fff8f1;color:#40231c;font:16px Arial,sans-serif;padding:2%}
+ main{margin:auto;max-width:560px;background:white;border:1px solid #e7caba;border-radius:24px;overflow:hidden;text-align:center}
+ header{background:#78301e;color:white;padding:26px 10px 48px;position:relative}
+ header svg{position:absolute;inset:0;width:100%;height:100%}
+ h1{position:relative;font-size:25px;margin:0 0 9px}small{position:relative;font-weight:bold;font-size:12px;letter-spacing:2px}
+ section{padding:0 7% 22px}.check{display:block;margin:-34px auto 10px;position:relative}
+ h2{font-size:22px;color:#146244;margin:0 0 20px}b{display:block;font-size:21px;overflow-wrap:anywhere;margin:6px 0}
+ label{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#775248;font-weight:bold}
+ article{margin:6px 0;padding:6px 4px;background:#fcece1;border-radius:16px}strong{display:block;font-size:36px;letter-spacing:6px;color:#92351d;margin-top:5px}
+ div{padding:4px 0;border-bottom:1px dashed #dfc1ac}div b{font-size:18px}p{line-height:1.5;font-size:14px;color:#624138;margin:15px 0 0}
+ </style></head><body><main><header><svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="wall" width="86" height="44" patternUnits="userSpaceOnUse"><path d="M0 0H86M0 22H86M43 0V22M0 22V44" stroke="#ac583c" stroke-width="2"/></pattern></defs><rect width="100%" height="100%" fill="url(#wall)"/></svg><h1>Oikus Nexus</h1><small>VISITOR PASS RECEIPT</small></header>
+ <section><svg class="check" width="68" height="68" viewBox="0 0 68 68"><circle cx="34" cy="34" r="31" fill="#18734f" stroke="white" stroke-width="5"/><path d="M20 34l10 10 19-21" stroke="white" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+ <h2>Pass created</h2><label>Visitor</label><b>${escape(p.guestName)}</b>
+ ${pdf89(p.qrPayload)}<article><label>Single-use gate code</label><strong>${escape(p.code)}</strong></article>
+ <div><label>Valid from · Abuja (WAT)</label><b>${wat(Date.parse(p.validFrom))}</b></div>
+ <div><label>Valid until · Abuja (WAT)</label><b>${wat(Date.parse(p.validTo))}</b></div>
+ <p>Show the QR or gate code to the guard for verification.<br>Entry is not guaranteed. Please do not forward.</p>
+ </section></main></body></html>`;
+}
+PASS89
+fi
