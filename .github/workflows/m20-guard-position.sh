@@ -203,10 +203,55 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M41: Resident access and visitor pass management setup and sign-in
-node - "$target" <<'RES41'
+# M42: Resident access and visitor pass management setup and sign-in
+node - "$target" <<'RES42'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
+  "api/src/me/me.controller.ts": [
+    "13c590f346cdb6d5385909f4eabb247e75e195f9f7edc92639eddd09645cc2ee",
+    [
+      [
+        6,
+        0,
+        "import { Roles } from \"../auth/decorators/roles.decorator\";\nimport { ParseUUIDPipe } from \"@nestjs/common\";\nimport {IsString,IsUUID,Length,Matches} from \"class-validator\";\nclass Bill {\n  @IsUUID() unitId!:string;\n  @IsString() @Length(2,90) label!:string;\n  @Matches(/^[0-9]{1,9}(?:[.][0-9]{1,2})?$/) amount!:string;\n  @Matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) date!:string;\n}\n"
+      ],
+      [
+        9,
+        0,
+        "  @Get(\"dues\") @Roles(\"RESIDENT\")\n  dues(@CurrentUser() u:AuthUser){return this.me.ledger(u,u.userId);}\n  @Get(\"dues/:resident\") @Roles(\"ESTATE_ADMIN\")\n  bills(@CurrentUser() u:AuthUser,@Param(\"resident\",ParseUUIDPipe) id:string){return this.me.ledger(u,id);}\n  @Post(\"dues/:resident\") @Roles(\"ESTATE_ADMIN\")\n  bill(@CurrentUser() u:AuthUser,@Param(\"resident\",ParseUUIDPipe) id:string,@Body() dto:Bill){return this.me.ledger(u,id,dto);}\n  @Post(\"dues/:resident/:charge/paid\") @Roles(\"ESTATE_ADMIN\")\n  paid(@CurrentUser() u:AuthUser,@Param(\"resident\",ParseUUIDPipe) id:string,@Param(\"charge\",ParseUUIDPipe) charge:string){return this.me.ledger(u,id,charge);}\n"
+      ]
+    ]
+  ],
+  "api/src/me/me.service.ts": [
+    "198a5165a4c9a646db12a5c9d3b93fa016842e1518583ed0c69faf76ec071f00",
+    [
+      [
+        0,
+        1,
+        "import { AuthUser, requireEstate } from \"../auth/types\";\nimport {randomUUID} from \"node:crypto\";\nimport { ForbiddenException, ConflictException, BadRequestException, Injectable, NotFoundException } from \"@nestjs/common\";\n"
+      ],
+      [
+        5,
+        0,
+        "  async ledger(u:AuthUser & {impersonatedBy?:string|null},resident:string,change?:string|{unitId:string;label:string;amount:string;date:string}){\n    const estateId=requireEstate(u);\n    if(u.impersonatedBy || !resident || !u.userId || (u.role!==\"ESTATE_ADMIN\"&&(u.role!==\"RESIDENT\"||resident!==u.userId||change!==undefined)))throw new ForbiddenException();\n    return withTenant(estateId,async tx=>{\n      const active={estateId,deletedAt:null,status:\"ACTIVE\" as const};\n      if(!await tx.user.findFirst({where:{...active,id:u.userId,role:u.role as \"RESIDENT\"|\"ESTATE_ADMIN\"},select:{id:true}}))throw new ForbiddenException();\n      const links=await tx.householdMember.findMany({where:{estateId,userId:resident,user:{...active,role:\"RESIDENT\"},unit:{estateId,deletedAt:null}},select:{unit:{select:{id:true,label:true,block:true}}}});\n      const units=links.map(({unit})=>({id:unit.id,name:[unit.block,unit.label].filter(Boolean).join(\" \")}));\n      const ids=units.map(x=>x.id);\n      const audit=(action:string,entityId:string)=>tx.auditLog.create({data:{estateId,actorId:u.userId,actorRole:u.role,action,entityType:\"Charge\",entityId}});\n      if(typeof change===\"string\"){\n        const row=await tx.charge.findFirst({where:{estateId,id:change,unitId:{in:ids},currency:\"NGN\",status:{in:[\"UNPAID\",\"OVERDUE\"]}}});\n        if(!row||row.amountKobo<=BigInt(0))throw new ConflictException(\"Refresh the ledger\");\n        if(await tx.payment.findFirst({where:{estateId,chargeId:row.id,status:{in:[\"PENDING\",\"SUCCESSFUL\"]}}}))throw new ConflictException(\"Check existing payment\");\n        const updated=await tx.charge.updateMany({where:{estateId,id:row.id,unitId:row.unitId,status:row.status,amountKobo:row.amountKobo},data:{status:\"PAID\"}});\n        if(updated.count!==1)throw new ConflictException(\"Already updated\");\n        await tx.payment.create({data:{estateId,chargeId:row.id,payerId:resident,provider:\"MANUAL\",reference:\"NX-\"+randomUUID(),amountKobo:row.amountKobo,status:\"SUCCESSFUL\"}});\n        await audit(\"FULL_PAYMENT_RECORDED\",row.id);\n      }else if(change){\n        const label=change.label.trim(),dueDate=new Date(change.date+\"T22:59:59.999Z\");\n        const [whole,part=\"\"]=change.amount.split(\".\");\n        const amountKobo=BigInt(whole+part.padEnd(2,\"0\"));\n        if(!ids.includes(change.unitId)||label.length<2||!Number.isFinite(dueDate.getTime())||dueDate.toISOString().slice(0,10)!==change.date||amountKobo<=BigInt(0))throw new BadRequestException(\"Check unit, amount and date\");\n        const key={estateId,unitId:change.unitId,label,amountKobo,dueDate,currency:\"NGN\"};\n        await tx.$queryRaw`SELECT id FROM \"Unit\" WHERE id=${change.unitId}::uuid AND \"estateId\"=${estateId}::uuid FOR UPDATE`;\n        if(await tx.charge.findFirst({where:key}))throw new ConflictException(\"Duplicate charge\");\n        const bill=await tx.charge.create({data:key});\n        await audit(\"ESTATE_DUE_CREATED\",bill.id);\n      }\n      const rows=await tx.charge.findMany({where:{estateId,unitId:{in:ids},currency:\"NGN\"},orderBy:{createdAt:\"desc\"}});\n      const payments=await tx.payment.findMany({where:{estateId,payerId:resident,chargeId:{in:rows.map(x=>x.id)},status:\"SUCCESSFUL\"},select:{chargeId:true,reference:true,createdAt:true,amountKobo:true,provider:true}});\n      return {units,rows:rows.map(x=>{\n        const paid=payments.find(y=>y.chargeId===x.id&&y.amountKobo===x.amountKobo&&y.provider===\"MANUAL\");\n        const digits=x.amountKobo.toString().padStart(3,\"0\");\n        return {id:x.id,label:x.label,unit:units.find(v=>v.id===x.unitId)?.name,amount:digits.slice(0,-2)+\".\"+digits.slice(-2),due:x.dueDate.toISOString().slice(0,10),\n          status:x.status===\"UNPAID\"&&x.dueDate.getTime()<Date.now()?\"OVERDUE\":x.status,\n          receipt:x.status===\"PAID\"&&paid?{reference:paid.reference,recorded:paid.createdAt}:null};\n      })};\n    });\n  }\n"
+      ]
+    ]
+  ],
+  "admin/app/residents/page.tsx": [
+    "5759b6d8b14d29ef02182db85fe49cbfb637fad14fd67483f06f760faef0a471",
+    [
+      [
+        46,
+        1,
+        "                    <td className=\"px-4 py-2\">{r.name}{r.role===\"RESIDENT\"&&r.status===\"ACTIVE\"&&<Ledger resident={r}/>}</td>\n"
+      ],
+      [
+        60,
+        0,
+        "\nfunction Ledger({resident}:{resident:any}){\n const [data,set]=useState<any>(),[busy,wait]=useState(false),[err,error]=useState(\"\");\n const [unitId,pick]=useState(\"\"),[label,describe]=useState(\"\"),[amount,price]=useState(\"\"),[date,due]=useState(\"\");\n async function run(action=\"\"){\n   if(busy)return;\n   if(action===\"new\"&&!confirm(\"Issue \"+label+\" for NGN \"+amount+\" to \"+data.units.find((u:any)=>u.id===unitId)?.name+\" due \"+date+\"?\"))return;\n   wait(true);error(\"\");\n   try{\n     const result=await api<any>(\"/me/dues/\"+resident.id+(action&&action!==\"new\"?\"/\"+action+\"/paid\":\"\"),action?{method:\"POST\",body:JSON.stringify(action===\"new\"?{unitId,label,amount,date}:{})}:{});\n     set(result);if(action===\"new\"){describe(\"\");price(\"\");due(\"\");}\n   }catch{error(\"Could not confirm. Refresh before retrying. Check the unit, amount and duplicate entries.\");}\n   finally{wait(false);}\n }\n return <div className=\"mt-2 space-y-2\">\n <button className=\"text-blue-700 underline\" disabled={busy} onClick={()=>run()}>{busy?\"Loading\u2026\":data?\"Refresh dues\":\"Manage dues\"}</button>\n {err&&<p role=\"alert\">{err}</p>}\n {data&&<div className=\"space-y-2 min-w-64\">\n <button onClick={()=>set(undefined)} disabled={busy}>Close ledger</button>\n {!data.units.length?<p>No linked unit.</p>:<form className=\"grid gap-2\" onSubmit={e=>{e.preventDefault();void run(\"new\")}}>\n <select required value={unitId} onChange={e=>pick(e.target.value)}><option value=\"\">Choose unit</option>{data.units.map((u:any)=><option key={u.id} value={u.id}>{u.name}</option>)}</select>\n <input required minLength={2} maxLength={90} placeholder=\"Charge description\" value={label} onChange={e=>describe(e.target.value)}/>\n <input required type=\"number\" min=\"0.01\" max=\"999999999.99\" step=\"0.01\" placeholder=\"Amount (NGN)\" value={amount} onChange={e=>price(e.target.value)}/>\n <label>Due date <input required type=\"date\" value={date} onChange={e=>due(e.target.value)}/></label>\n <button disabled={busy} className=\"bg-navy text-white rounded p-2\">Issue unit charge</button></form>}\n {data.rows.map((x:any)=><div className=\"border-t py-2\" key={x.id}>\n <p>{x.unit} \u00b7 {x.label} \u00b7 NGN {x.amount} \u00b7 Due {x.due} \u00b7 {x.status}</p>\n {x.receipt&&<p>Receipt: {x.receipt.reference}</p>}\n {[\"UNPAID\",\"OVERDUE\"].includes(x.status)&&<button disabled={busy} className=\"text-blue-700 underline\" onClick={()=>{if(confirm(\"Have you verified full payment from \"+resident.name+\" for \"+x.unit+\" / \"+x.label+\" (NGN \"+x.amount+\")? This records payment and issues a receipt.\"))void run(x.id);}}>Record verified full payment</button>}\n </div>)}</div>}</div>\n}\n"
+      ]
+    ]
+  ],
   "api/src/resident-operations/service-requests.controller.ts": [
     "fb66008f8beb8c1bd7d1a168a1f0ab0b00ac291537461dcb1829d22af824b378",
     [
@@ -341,6 +386,11 @@ const patch={
         "import { connectSocket, type VisitPendingEvent } from \"../lib/websocket\";\n"
       ],
       [
+        20,
+        0,
+        "  | { kind: \"dues\" }\n"
+      ],
+      [
         28,
         0,
         "  const [filter,filterBy]=useState(\"All\");\n  const [expanded,expand]=useState(\"\");\n  const [status,setStatus]=useState(\"Loading notices\u2026\");\n  const [saving,save]=useState(\"\");\n  const version=useRef(0);\n  async function refresh(){\n    const seq=++version.current;\n    try{\n      const rows=await api<any[]>(\"/notices\");\n      if(seq!==version.current)return;\n      setNotices(rows);setStatus(\"\");\n    }catch{if(seq===version.current)setStatus(\"Could not refresh. Notices may be out of date.\");}\n  }\n  async function mark(id:string){\n    save(id);\n    try{\n      await api(\"/notices/\"+encodeURIComponent(id)+\"/read\",{method:\"POST\",body:\"{}\"});\n      setNotices(old=>old.map(n=>n.id===id?{...n,read:true}:n));await refresh();\n    }catch{Alert.alert(\"Read status not confirmed\",\"Refresh and try again.\");}\n    finally{save(\"\");}\n  }\n  const unread=notices.filter(n=>!n.read).length;\n  const visible=notices.filter(n=>filter===\"All\"||(filter===\"Unread\"?!n.read:n.priority===filter.toUpperCase()));\n"
@@ -361,6 +411,11 @@ const patch={
         "    }).then(sock=>{\n      if(!active){sock?.disconnect();return;}\n      sock?.on(\"notice:new\",refresh);sock?.on(\"connect\",refresh);\n      cleanup=()=>{sock?.off(\"notice:new\",refresh);sock?.off(\"connect\",refresh);sock?.disconnect();};\n    }).catch(()=>{});\n    return ()=>{active=false;cleanup?.();};\n"
       ],
       [
+        47,
+        0,
+        "  if(screen.kind===\"dues\")return <Dues back={()=>setScreen({kind:\"home\"})}/>;\n"
+      ],
+      [
         86,
         1,
         "          <Text style={s.actionT}>Jobs and maintenance</Text>\n"
@@ -368,12 +423,17 @@ const patch={
       [
         94,
         3,
-        "        <Text style={s.sec}>Estate announcements \u00b7 {unread} unread</Text>\n        <View style={{flexDirection:\"row\",flexWrap:\"wrap\"}}>\n          {[\"All\",\"Unread\",\"Important\",\"Emergency\"].map(f=><TouchableOpacity key={f} style={{padding:10}} onPress={()=>{filterBy(f);expand(\"\");}}>\n            <Text style={{color:filter===f?\"#F5A623\":\"white\"}}>{f}</Text>\n          </TouchableOpacity>)}\n          <TouchableOpacity onPress={refresh} style={{padding:10}}><Text style={s.nt}>Refresh</Text></TouchableOpacity>\n        </View>\n        {!!status&&<Text style={s.muted}>{status}</Text>}\n        {!status&&!visible.length&&<Text style={s.muted}>No matching announcements.</Text>}\n        {visible.map(n=><View key={n.id} style={s.notice}>\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{expanded:expanded===n.id}} onPress={()=>expand(expanded===n.id?\"\":n.id)}>\n            <Text style={{color:n.priority===\"EMERGENCY\"?\"#ffaaa1\":\"#cbd5e1\"}}>{n.read?\"\":\"Unread \u00b7 \"}{n.priority} \u00b7 {new Date(n.sentAt).toLocaleString()}</Text>\n"
+        "        {me?.role===\"RESIDENT\"&&<TouchableOpacity style={[s.actionBtn,s.actions]} onPress={()=>setScreen({kind:\"dues\"})}><Text style={s.actionT}>Estate dues and receipts</Text></TouchableOpacity>}\n        <Text style={s.sec}>Estate announcements \u00b7 {unread} unread</Text>\n        <View style={{flexDirection:\"row\",flexWrap:\"wrap\"}}>\n          {[\"All\",\"Unread\",\"Important\",\"Emergency\"].map(f=><TouchableOpacity key={f} style={{padding:10}} onPress={()=>{filterBy(f);expand(\"\");}}>\n            <Text style={{color:filter===f?\"#F5A623\":\"white\"}}>{f}</Text>\n          </TouchableOpacity>)}\n          <TouchableOpacity onPress={refresh} style={{padding:10}}><Text style={s.nt}>Refresh</Text></TouchableOpacity>\n        </View>\n        {!!status&&<Text style={s.muted}>{status}</Text>}\n        {!status&&!visible.length&&<Text style={s.muted}>No matching announcements.</Text>}\n        {visible.map(n=><View key={n.id} style={s.notice}>\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{expanded:expanded===n.id}} onPress={()=>expand(expanded===n.id?\"\":n.id)}>\n            <Text style={{color:n.priority===\"EMERGENCY\"?\"#ffaaa1\":\"#cbd5e1\"}}>{n.read?\"\":\"Unread \u00b7 \"}{n.priority} \u00b7 {new Date(n.sentAt).toLocaleString()}</Text>\n"
       ],
       [
         98,
         4,
         "            <Text style={s.nb} numberOfLines={expanded===n.id?undefined:3}>{n.body}</Text>\n            <Text style={[s.nt,{paddingVertical:10}]}>{expanded===n.id?\"Collapse\":\"Read full notice\"}</Text>\n          </TouchableOpacity>\n          {expanded===n.id&&!n.read&&<TouchableOpacity disabled={!!saving} style={s.actionBtn} onPress={()=>mark(n.id)}>\n            <Text style={s.actionT}>{saving===n.id?\"Saving\u2026\":\"Mark as read\"}</Text>\n          </TouchableOpacity>}\n        </View>)}\n"
+      ],
+      [
+        131,
+        0,
+        "\nfunction Dues({back}:{back:()=>void}){\n const [rows,set]=useState<any[]>([]),[state,status]=useState(\"Loading\u2026\");\n async function load(){\n   status(\"Loading\u2026\");\n   try{const res=await api<{rows:any[]}>(\"/me/dues\");set(res.rows);status(res.rows.length?\"\":\"No charges yet.\");}\n   catch{set([]);status(\"Unable to load dues. Try Refresh.\");}\n }\n useEffect(()=>{void load();},[]);\n return <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>\n <TouchableOpacity onPress={back} style={s.actions}><Text style={s.nt}>\u2190 Back</Text></TouchableOpacity>\n <Text style={s.hello}>Estate dues</Text>\n <Text style={s.nb}>Unit charges in Nigerian naira. Pay through your estate\u2019s usual channel. Receipts appear here after management records your full payment.</Text>\n <TouchableOpacity disabled={state===\"Loading\u2026\"} onPress={load} style={[s.actionBtn,s.actions]}><Text style={s.actionT}>Refresh</Text></TouchableOpacity>\n {!!state&&<Text style={s.nb}>{state}</Text>}\n {rows.map(x=><View key={x.id} style={s.notice}>\n <Text style={s.nt}>{x.unit} \u00b7 {x.status}</Text>\n <Text style={s.actionT}>{x.label} \u00b7 NGN {x.amount}</Text><Text style={s.nb}>Due {x.due}</Text>\n {x.receipt&&<Text selectable style={s.nb}>Payment receipt \u00b7 NGN {x.amount}{\"\\n\"}Recorded {new Date(x.receipt.recorded).toLocaleString()}{\"\\n\"}{x.receipt.reference}</Text>}\n </View>)}</ScrollView>\n}\n"
       ]
     ]
   ],
@@ -692,5 +752,5 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M41 Resident access and visitor pass management installed');
-RES41
+console.log('M42 Resident access and visitor pass management installed');
+RES42
