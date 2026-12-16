@@ -6908,6 +6908,20 @@ export function csv(rows:Row[]){
  const safe=(v:string)=>'"'+("'"+v).replace(/"/g,'""')+'"';
  return ["Service,Issue,Opened WAT,Resolved WAT",...rows.map(r=>[r.kind,safe(r.label),wat(r.start),r.end?wat(r.end):"Open"].join(","))].join("\r\n")
 }
+export function metrics97(rows:Row[],month:string){
+ const opened=rows.filter(r=>wat(r.start).startsWith(month));
+ const resolved=rows.filter(r=>r.end&&wat(r.end).startsWith(month));
+ const hours=resolved.reduce((sum,r)=>sum+Math.max(0,Date.parse(r.end!)-Date.parse(r.start)),0)/3600000;
+ return {average:resolved.length?(hours/resolved.length).toFixed(1):null,counts:["Power","Water","Generator","Maintenance"].map(k=>({kind:k,n:opened.filter(r=>r.kind===k).length})),total:opened.length};
+}
+function Trends97({rows,month}:{rows:Row[];month:string}){
+ const m=metrics97(rows,month);
+ return <article><strong>Estate services · {month}</strong>
+ <p>Average time to resolve: {m.average===null?"No resolutions recorded":m.average+" hours"}</p>
+ <p>New issues by service</p>
+ {m.counts.map(c=><div key={c.kind} style={{display:"grid",gridTemplateColumns:"105px 1fr 35px",gap:8,alignItems:"center",marginTop:8}}>
+ <span>{c.kind}</span><div style={{background:"#f5e6db",borderRadius:6}}><div style={{height:10,borderRadius:6,background:"#933b24",width:100*c.n/Math.max(1,m.total)+"%"}}/></div><b>{c.n}</b></div>)}</article>
+}
 export default function Works95(){
  const [data,set]=useState<{limited:boolean;rows:Row[]}>(),[kind,pick]=useState("Power"),[label,edit]=useState(""),[month,select]=useState(wat(new Date().toISOString()).slice(0,7)),[busy,wait]=useState(false),[error,warn]=useState("");
  const lock=useRef(false);
@@ -6941,7 +6955,66 @@ export default function Works95(){
  <article><b>Monthly activity</b><input aria-label="Report month" type="month" value={month} onChange={e=>select(e.target.value)}/>
  <p>{selected.filter(r=>wat(r.start).startsWith(month)).length} opened · {selected.filter(r=>r.end&&wat(r.end).startsWith(month)).length} resolved</p>
  <button disabled={busy||!selected.length||data.limited} onClick={download}>Download CSV</button>
- <small>Issues opened or resolved during the selected month, with current status. All times WAT.</small></article></>}
+ <small>Issues opened or resolved during the selected month, with current status. All times WAT.</small></article>{month&&!data.limited&&<Trends97 rows={rows} month={month}/>}</>}
  </details>
 }
 UI95
+
+# M96 and M97
+node - "$target" <<'CAM96'
+const fs=require('fs'),dir=process.argv[2]+'/apps/',api=dir+'api/src/me/';
+function add(file,mark,text){
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes(mark))throw Error('Unexpected source '+file);
+ fs.writeFileSync(file,src.replace(mark,()=>text+mark));
+}
+add(api+'me.service.ts','  async works95(',"  async cameras96(u:AuthUser & {impersonatedBy?:string|null},op?:{label:string;status:string;expected:string}){\n    const estateId=requireEstate(u),entityType=\"CameraRegister96\";\n    if(u.role!==\"ESTATE_ADMIN\")throw new ForbiddenException();\n    return withTenant(estateId,async tx=>{\n      await this.member(tx,u);\n      if(op){\n        const label=op.label.trim().replace(/\\s+/g,\" \"),entityId=label.toLowerCase();\n        if(!label||/[:@/]/.test(label))throw new ConflictException(\"Use a camera name only\");\n        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${estateId}),hashtext(${entityId}))`;\n        const last=await tx.auditLog.findFirst({where:{estateId,entityType,entityId},orderBy:{createdAt:\"desc\"}});\n        const fresh=!last||last.action===\"Archived\";\n        if(fresh?(op.expected!==\"new\"||op.status!==\"Unchecked\"):last?.id!==op.expected)throw new ConflictException(\"Refresh camera list\");\n        const createdAt=new Date(Math.max(Date.now(),(last?.createdAt.getTime()??0)+1));\n        await tx.auditLog.create({data:{estateId,entityType,entityId,actorId:u.userId,actorRole:u.role,action:op.status,after:{label},createdAt}});\n      }\n      const rows=await tx.auditLog.findMany({where:{estateId,entityType},orderBy:{createdAt:\"desc\"},distinct:[\"entityId\"],select:{id:true,entityId:true,action:true,after:true,createdAt:true}});\n      return rows.filter(r=>r.action!==\"Archived\").map(r=>({id:r.id,label:(r.after as {label:string}).label,status:r.action,at:r.createdAt}));\n    });\n  }\n");
+add(api+'me.controller.ts','class Works95Dto','class Camera96Dto { @IsIn(["Working","Fault","Unchecked","Archived"]) status!:string; @IsString() @Length(1,80) label!:string; @IsString() @Length(1,64) expected!:string; }\n');
+add(api+'me.controller.ts','  @Get("works")',`
+  @Get("cameras") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  cameras96(@CurrentUser() u:AuthUser){return this.me.cameras96(u)}
+  @Post("cameras") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  update96(@CurrentUser() u:AuthUser,@Body() b:Camera96Dto){return this.me.cameras96(u,b)}
+`);
+const f=dir+'admin/app/overview/layout.tsx';
+add(f,'import Works95','import Cameras96 from "@/components/Cameras96";\n');
+add(f,'{children}</>','<Cameras96/>');
+CAM96
+cat > "$target/apps/admin/components/Cameras96.tsx" <<'UI96'
+"use client";
+import {useState,useRef} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+type Camera={id:string;label:string;status:string;at:string};
+export default function Cameras96(){
+ const [rows,set]=useState<Camera[]>(),[label,edit]=useState(""),[busy,wait]=useState(false),[error,warn]=useState(""),[query,search]=useState("");
+ const lock=useRef(false);
+ async function load(status?:string,r?:Camera){
+  if(lock.current||!isLoggedIn())return;
+  if(status==="Archived"&&!window.confirm("Archive "+r?.label+"?"))return;
+  lock.current=true;wait(true);warn("");
+  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),15000);
+  try{
+   const result=await api<Camera[]>("/me/cameras",{method:status?"POST":"GET",body:status?JSON.stringify({label:r?.label??label,status,expected:r?.id??"new"}):undefined,cache:"no-store",signal:ac.signal});
+   set(result);if(status&&!r)edit("");
+  }catch{set(undefined);warn(status?"Change unconfirmed. Refresh and check for duplicate names.":"Camera list unavailable. Try refreshing.")}
+  finally{clearTimeout(t);lock.current=false;wait(false)}
+ }
+ const shown=rows?.filter(r=>r.label.toLowerCase().includes(query.trim().toLowerCase()));
+ return <details className="cams96" onToggle={e=>{if(e.currentTarget.open)void load()}}>
+ <summary>CCTV register {rows&&"· "+rows.length+" cameras · "+rows.filter(r=>r.status==="Fault").length+" reported faults"}</summary>
+ <style>{`.cams96{padding:14px 4%;background:#fff8f1;color:#45271b}.cams96 summary{font-weight:750;cursor:pointer}.cams96 article{background:white;border-radius:14px;padding:14px;margin:8px 0;overflow-wrap:anywhere}.cams96 :is(input,button){max-width:100%;padding:9px;border-radius:10px;margin:4px;border:1px solid #dbb89c;color:#45271b;background:white}.cams96 button{background:#87371f;color:white;cursor:pointer}.cams96 button:active{background:white;color:#45271b}.cams96 button:disabled{opacity:.55}`}</style>
+ <p>Manual checks only. Enter a location and camera number, never a password or stream address.</p>
+ <button disabled={busy} onClick={()=>void load()}>{busy?"Updating…":"Refresh"}</button>
+ {error&&<span role="alert">{error}</span>}
+ {rows&&<><form onSubmit={e=>{e.preventDefault();void load("Unchecked")}}>
+ <input required maxLength={80} disabled={busy} aria-label="Camera name" placeholder="Main gate · 01" value={label} onChange={e=>edit(e.target.value)}/>
+ <button disabled={busy||!label.trim()||/[:@/]/.test(label)}>Register camera</button></form>
+ <input aria-label="Search cameras" placeholder="Search cameras" value={query} onChange={e=>search(e.target.value)}/>
+ <div style={{maxHeight:360,overflow:"auto"}}>{!shown?.length&&<p>{rows.length?"No matching cameras.":"No cameras registered."}</p>}
+ {shown?.map(r=><article key={r.id}><strong>{r.label} · {r.status}</strong>
+ <p>Recorded {new Date(r.at).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})} WAT</p>
+ {["Working","Fault","Archived"].map(s=><button key={s} disabled={busy} onClick={()=>void load(s,r)}>{s==="Archived"?"Archive":s==="Fault"?"Report fault":"Confirm working"}</button>)}</article>)}</div></>}
+ </details>
+}
+UI96
