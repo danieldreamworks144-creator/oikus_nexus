@@ -6875,3 +6875,73 @@ export default function Attendance94(){
  </details>
 }
 ADMIN94
+
+# M95
+node - "$target" <<'WORKS95'
+const fs=require('fs'),dir=process.argv[2]+'/apps/',api=dir+'api/src/me/';
+function add(file,mark,text){
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes(mark))throw Error('Unexpected source '+file);
+ fs.writeFileSync(file,src.replace(mark,()=>text+mark));
+}
+add(api+'me.service.ts','  async shift94(',"  async works95(u:AuthUser & {impersonatedBy?:string|null},op?:{kind:string;label:string}){\n    const estateId=requireEstate(u),entityType=\"EstateWorks95\";\n    if(u.role!==\"ESTATE_ADMIN\")throw new ForbiddenException();\n    return withTenant(estateId,async tx=>{\n      await this.member(tx,u);\n      if(op){\n        const label=op.label.trim(),close=op.kind===\"RESOLVED\";\n        if(!label)throw new ConflictException(\"Enter a location and issue\");\n        if(close){\n          await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${estateId}),hashtext(${label}))`;\n          const events=await tx.auditLog.findMany({where:{estateId,entityType,entityId:label},take:2});\n          if(events.length!==1||events[0].action===\"RESOLVED\")throw new ConflictException(\"Refresh the list\");\n        }\n        await tx.auditLog.create({data:{actorId:u.userId,actorRole:u.role,estateId,entityType,entityId:close?label:randomUUID(),action:op.kind,after:{label:close?\"\":label}}});\n      }\n      const events=await tx.auditLog.findMany({where:{estateId,entityType},orderBy:{createdAt:\"desc\"},take:5001});\n      const closed=new Map<string,Date>();\n      for(const e of events)if(e.action===\"RESOLVED\"&&e.entityId)closed.set(e.entityId,e.createdAt);\n      return {limited:events.length>5000,rows:events.slice(0,5000).filter(e=>e.action!==\"RESOLVED\").map(e=>({id:e.entityId,kind:e.action,label:(e.after as {label:string}).label,start:e.createdAt,end:closed.get(e.entityId!)??null}))};\n    });\n  }\n");
+add(api+'me.controller.ts','class Shift94Dto','class Works95Dto { @IsIn(["Power","Water","Generator","Maintenance","RESOLVED"]) kind!:string; @IsString() @Length(1,160) label!:string; }\n');
+add(api+'me.controller.ts','  @Get("shifts")',`
+  @Get("works") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  works95(@CurrentUser() u:AuthUser){return this.me.works95(u)}
+  @Post("works") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  record95(@CurrentUser() u:AuthUser,@Body() b:Works95Dto){return this.me.works95(u,b)}
+`);
+const f=dir+'admin/app/overview/layout.tsx';
+add(f,'import Attendance94','import Works95 from "@/components/Works95";\n');
+add(f,'{children}</>','<Works95/>');
+WORKS95
+cat > "$target/apps/admin/components/Works95.tsx" <<'UI95'
+"use client";
+import {useState,useEffect,useRef} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+type Row={id:string;kind:string;label:string;start:string;end:string|null};
+export const wat=(s:string)=>new Date(Date.parse(s)+3600000).toISOString().slice(0,16).replace("T"," ");
+export const report=(rows:Row[],month:string)=>rows.filter(r=>wat(r.start).startsWith(month)||(r.end&&wat(r.end).startsWith(month)));
+export function csv(rows:Row[]){
+ const safe=(v:string)=>'"'+("'"+v).replace(/"/g,'""')+'"';
+ return ["Service,Issue,Opened WAT,Resolved WAT",...rows.map(r=>[r.kind,safe(r.label),wat(r.start),r.end?wat(r.end):"Open"].join(","))].join("\r\n")
+}
+export default function Works95(){
+ const [data,set]=useState<{limited:boolean;rows:Row[]}>(),[kind,pick]=useState("Power"),[label,edit]=useState(""),[month,select]=useState(wat(new Date().toISOString()).slice(0,7)),[busy,wait]=useState(false),[error,warn]=useState("");
+ const lock=useRef(false);
+ async function load(op?:{kind:string;label:string}){
+  if(lock.current||!isLoggedIn())return;
+  lock.current=true;wait(true);warn("");
+  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),20000);
+  try{
+   const d=await api<{limited:boolean;rows:Row[]}>("/me/works",{method:op?"POST":"GET",body:op?JSON.stringify(op):undefined,cache:"no-store",signal:ac.signal});
+   set(d);if(op&&op.kind!=="RESOLVED")edit("");
+  }catch{set(undefined);warn(op?"Change unconfirmed. Refresh and check before retrying.":"Could not load records. Refresh to retry.")}
+  finally{clearTimeout(timer);lock.current=false;wait(false)}
+ }
+ useEffect(()=>{void load()},[]);
+ const rows=data?.rows??[],active=rows.filter(r=>!r.end),selected=month?report(rows,month):[];
+ function download(){
+  const a=document.createElement("a"),url=URL.createObjectURL(new Blob([csv(selected)],{type:"text/csv;charset=utf-8"}));
+  a.href=url;a.download="Estate-works-"+month+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)
+ }
+ return <details className="works95"><summary>Utilities & maintenance · {data?active.length+" open"+(data.limited?" (partial)":""):"Estate log"}</summary>
+ <style>{`.works95{background:#fffaf5;color:#462518;padding:14px 4%}.works95 summary{cursor:pointer;font-weight:750}.works95 article,.works95 form{background:white;border:1px solid #ecd3c3;padding:12px;border-radius:14px;margin:10px 0;overflow-wrap:anywhere}.works95 :is(button,input,select){padding:10px;border:1px solid #cda997;border-radius:10px;background:white;color:#492615;max-width:100%;margin:4px}.works95 button{background:#913e26;color:white;cursor:pointer}.works95 button:active{background:white;color:#492615}.works95 button:disabled{opacity:.55}.works95 small{display:block}`}</style>
+ <button disabled={busy} onClick={()=>void load()}>{busy?"Updating…":"Refresh"}</button>
+ {error&&<p role="alert">{error}</p>}
+ {data&&<>{data.limited&&<p>Partial history: only the latest 5,000 events are shown. Export disabled.</p>}
+ <form onSubmit={e=>{e.preventDefault();void load({kind,label:label.trim()})}}>
+ <strong>Log an issue</strong><br/><select aria-label="Service" value={kind} onChange={e=>pick(e.target.value)}>{["Power","Water","Generator","Maintenance"].map(k=><option key={k}>{k}</option>)}</select>
+ <input aria-label="Location and issue" placeholder="Block B · leaking pipe" maxLength={160} required value={label} onChange={e=>edit(e.target.value)}/><button disabled={busy||!label.trim()}>Add issue</button></form>
+ <strong>Needs attention</strong>
+ {!active.length&&<p>No open issues in this log.</p>}
+ <div style={{maxHeight:320,overflow:"auto"}}>{active.map(r=><article key={r.id}><b>{r.kind}</b> · {r.label}<small>{wat(r.start)} WAT</small><button disabled={busy} onClick={()=>{if(window.confirm("Mark resolved: "+r.label+"?"))void load({kind:"RESOLVED",label:r.id})}}>Mark resolved</button></article>)}</div>
+ <article><b>Monthly activity</b><input aria-label="Report month" type="month" value={month} onChange={e=>select(e.target.value)}/>
+ <p>{selected.filter(r=>wat(r.start).startsWith(month)).length} opened · {selected.filter(r=>r.end&&wat(r.end).startsWith(month)).length} resolved</p>
+ <button disabled={busy||!selected.length||data.limited} onClick={download}>Download CSV</button>
+ <small>Issues opened or resolved during the selected month, with current status. All times WAT.</small></article></>}
+ </details>
+}
+UI95
