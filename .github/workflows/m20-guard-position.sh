@@ -7018,3 +7018,75 @@ export default function Cameras96(){
  </details>
 }
 UI96
+
+# M98
+node - "$target" <<'CMD98'
+const fs=require('fs');
+for(const page of ['overview','incident-map']){
+ const file=process.argv[2]+'/apps/admin/app/'+page+'/layout.tsx';
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes('<Patrol93/>'))throw Error('Unexpected layout: '+page);
+ fs.writeFileSync(file,'import Command98 from "@/components/Command98";\n'+src.replace('<Patrol93/>','<Command98/><Patrol93/>'));
+}
+CMD98
+cat > "$target/apps/admin/components/Command98.tsx" <<'UI98'
+"use client";
+import {useState,useEffect} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+type Alarm={id:string;type:string;status:string;createdAt:string;escalatedAt?:string|null};
+type Entry={id:string;type:string;createdAt:string;actorName:string|null;actorRole:string|null};
+type Detail={alarm:Alarm;events:Entry[]};
+const stamp=(s:string)=>new Date(s).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})+" WAT";
+const words=(s:string)=>s.replace(/_/g," ");
+export function priority(a:Alarm){return a.status==="OPEN"?(a.escalatedAt?0:1):2}
+export function order98(rows:Alarm[]){return [...rows].sort((a,b)=>priority(a)-priority(b)||Date.parse(a.createdAt)-Date.parse(b.createdAt))}
+export function responder98(e:Entry){return ["GUARD","SUPERVISOR"].includes(e.actorRole??"")?e.actorName||"Staff member":""}
+export default function Command98(){
+ const [open,toggle]=useState(false),[rows,set]=useState<Alarm[]>(),[id,choose]=useState(""),[detail,show]=useState<Detail>(),[at,stampAt]=useState(""),[error,warn]=useState(""),[version,reload]=useState(0),[only,filter]=useState(false);
+ useEffect(()=>{
+  if(!open)return;
+  let alive=true,busy=false,ac=new AbortController();
+  async function run(){
+   if(busy||document.hidden)return;
+   if(!isLoggedIn()){set(undefined);show(undefined);warn("Sign in to view alarms.");return}
+   busy=true;ac=new AbortController();
+   const t=setTimeout(()=>ac.abort(),15000),opts={cache:"no-store" as const,signal:ac.signal};
+   try{
+    const list=await api<Alarm[]>("/alarms?status=active&limit=200",opts);
+    if(!alive)return;
+    set(order98(list));stampAt(stamp(new Date().toISOString()));warn("");
+    if(id){
+     const d=await api<Detail>("/alarms/"+encodeURIComponent(id)+"/timeline",opts).catch(()=>null);
+     if(!alive)return;
+     if(!d||d.alarm.id!==id){show(undefined);warn("Timeline unavailable. Refresh to retry.")}
+     else show(d)
+    }
+   }catch{if(alive){set(undefined);show(undefined);warn("Alarm feed unavailable. Refresh or check directly with security.")}}
+   finally{clearTimeout(t);busy=false}
+  }
+  const tick=()=>void run();tick();const timer=setInterval(tick,20000);
+  document.addEventListener("visibilitychange",tick);
+  return()=>{alive=false;ac.abort();clearInterval(timer);document.removeEventListener("visibilitychange",tick)}
+ },[open,id,version]);
+ const visible=rows?.filter(a=>!only||a.status==="OPEN");
+ return <section className="desk98">
+ <style>{`.desk98{background:#fff8f1;color:#432217;padding:12px 4%;border-bottom:1px solid #ebd2c2}.desk98 button,.desk98 a{display:inline-block;background:#88331f;color:white;font-weight:650;padding:10px 14px;border-radius:12px;margin:4px 6px 4px 0;cursor:pointer}.desk98 button:active,.desk98 button[aria-pressed=true]{background:white;color:#542817;box-shadow:inset 0 0 0 2px #88331f}.desk98 .queue98{max-height:310px;overflow:auto}.desk98 .queue98 button{background:white;color:#482218;text-align:left;width:100%;border-left:5px solid #995431}.desk98 .queue98 button[data-urgent=true]{border-left-color:#ad1c24;background:#fff0eb}.desk98 small{display:block}.desk98 article{padding:14px;background:white;border-radius:14px;margin-top:8px}.desk98 li{padding:8px 0;border-bottom:1px solid #f3dfcf}`}</style>
+ <button aria-expanded={open} onClick={()=>{toggle(!open);set(undefined);choose("");show(undefined);warn("")}}>Emergency Command Centre {open?"−":"+"}</button>
+ {open&&<><a href="/emergency-services">Emergency contacts</a><button onClick={()=>reload(v=>v+1)}>Refresh</button>
+ <p>Monitoring only. This panel does not dispatch help. Checks every 20 seconds while visible.</p>
+ {error&&<p role="alert">{error}</p>}
+ {!rows&&!error&&<p>Checking active alarms…</p>}
+ {rows&&<><p aria-live="polite">{rows.length}{rows.length===200?"+":""} active · {rows.filter(a=>a.status==="OPEN").length} awaiting acknowledgement in this list · Checked {at}</p>
+ {rows.length===200&&<p>Only the latest 200 alarms are listed.</p>}
+ <label><input type="checkbox" checked={only} onChange={e=>filter(e.target.checked)}/> Awaiting acknowledgement only</label>
+ <div className="queue98">{visible?.map(a=><button key={a.id} data-urgent={a.status==="OPEN"} aria-pressed={id===a.id} onClick={()=>{show(undefined);choose(id===a.id?"":a.id)}}>
+ {words(a.type)} · {words(a.status)} {a.escalatedAt?" · Escalated":""}<small>{stamp(a.createdAt)} · Ref {a.id.slice(-8)}</small></button>)}</div>
+ {!visible?.length&&<p>{rows.length?"No alarms match this filter.":"No active alarms reported."}</p>}</>}
+ {id&&<article><button onClick={()=>{choose("");show(undefined)}}>Close timeline</button>
+ {detail?<><h3>{words(detail.alarm.type)} · {words(detail.alarm.status)} · Ref {id.slice(-8)}</h3>
+ <ol>{detail.events.map(e=><li key={e.id}><b>{words(e.type)}</b> {responder98(e)}<small>{stamp(e.createdAt)}</small></li>)}</ol>
+ {!detail.events.length&&<p>No events recorded.</p>}</>:!error&&"Loading timeline…"}</article>}</>}
+ </section>
+}
+UI98
