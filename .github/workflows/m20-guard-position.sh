@@ -6333,6 +6333,7 @@ Object.assign(p.dependencies,{"qrcode-generator":"1.4.4","react-native-svg":"15.
 fs.writeFileSync(file,JSON.stringify(p,null,2)+"\n")
 DEPS89
 cat > "$resident/src/screens/CreatePassScreen.tsx" <<'PASS89'
+import {VisitorHeader,VisitorNav} from "./Visitor102";
 import Svg,{Path} from "react-native-svg";
 import * as Sharing89 from "expo-sharing";
 import {useMemo} from "react";
@@ -6574,8 +6575,7 @@ function Content({ onBack }: { onBack: () => void }) {
   if(entries!==null){
     const rows=entries.filter(e=>(!openOnly||!e.checkOutAt)&&e.visitorName.toLowerCase().includes(search.trim().toLowerCase()));
     return <ScrollView key={entries!==null?"activity":"history"} style={s.c} contentContainerStyle={{paddingBottom:110}}>
-      <TouchableOpacity disabled={busy} style={s.back} onPress={()=>setEntries(null)}><Text style={s.backT}>← Back</Text></TouchableOpacity>
-      <Heading n={8} group="VISITOR ACCESS">Visitor activity</Heading>
+      <VisitorHeader busy={busy} back={()=>setEntries(null)} title="Visitor activity"/>
       <Text style={s.label}>Your last 100 recorded entries · Abuja time</Text>
       <Text style={s.label}>Last refreshed {asOf} WAT</Text>
       <TouchableOpacity disabled={busy} onPress={activity} style={s.b}><Text style={s.bt}>{busy?"Refreshing…":"Refresh"}</Text></TouchableOpacity>
@@ -6593,9 +6593,8 @@ function Content({ onBack }: { onBack: () => void }) {
   if(history!==null){
     const shown=history.filter(p=>filter==="All"||stateOf(p)===filter);
     return <ScrollView key={entries!==null?"activity":"history"} style={s.c} contentContainerStyle={{paddingBottom:110}}>
-      <TouchableOpacity disabled={busy} onPress={()=>setHistory(null)} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
-      <Heading n={8} group="VISITOR ACCESS">My visitor passes</Heading>
-      <TouchableOpacity disabled={busy} style={s.back} onPress={activity}><Text style={s.backT}>Visitor activity →</Text></TouchableOpacity>
+      <VisitorHeader busy={busy} back={()=>setHistory(null)} title="My visitor passes"/>
+      <VisitorNav activity={activity} busy={busy}/>
       <TouchableOpacity disabled={busy} onPress={loadPasses}><Text style={s.backT}>{busy?"Updating…":"Refresh recent passes"}</Text></TouchableOpacity>
       <View style={{flexDirection:"row",flexWrap:"wrap",marginVertical:14}}>
         {["All","Active","Scheduled","Used","Expired","Cancelled"].map(f=><TouchableOpacity key={f} onPress={()=>setFilter(f)} style={{backgroundColor:f===filter?"#99371F":"white",borderRadius:16,padding:11,margin:2}}><Text style={{fontWeight:"700",color:f===filter?"white":"#523326"}}>{f}</Text></TouchableOpacity>)}
@@ -6646,10 +6645,8 @@ function Content({ onBack }: { onBack: () => void }) {
 
   return (
     <ScrollView style={s.c} contentContainerStyle={{paddingBottom:110}}>
-        <TouchableOpacity disabled={busy} onPress={loadPasses} style={s.back}><Text style={s.backT}>My visitor passes →</Text></TouchableOpacity>
-      <TouchableOpacity onPress={onBack} style={s.back}><Text style={s.backT}>← Back</Text></TouchableOpacity>
-      <TouchableOpacity disabled={busy} style={s.back} onPress={activity}><Text style={s.backT}>Visitor activity →</Text></TouchableOpacity>
-      <Heading n={8} group="VISITOR ACCESS">{returning?"Invite again":"New guest pass"}</Heading>
+      <VisitorHeader back={onBack} title={returning?"Invite again":"New guest pass"}/>
+      <VisitorNav passes={loadPasses} activity={activity} busy={busy}/>
       {allowed.length>1&&<Text style={s.label}>Choose your unit</Text>}
       {allowed.map((h:any)=><TouchableOpacity key={h.id} style={s.back} onPress={()=>choose(h.unit.id)}><Text style={s.backT}>{allowed.length===1||selectedUnit===h.unit.id?"✓ ":"○ "}{unitName(h)}</Text></TouchableOpacity>)}
       {returning&&<Text style={s.label}>Only the name was copied. Review the start time and duration, then tap Review pass. Any existing pass stays unchanged.</Text>}
@@ -7270,4 +7267,37 @@ sub('const m=useEstateMail(),scroll=useRef<ScrollView>(null);',`const m=useEstat
  },[m.box,m.thread]);`);
 fs.writeFileSync(p,'import Chat101,{type Desk101} from "./Chat101";\n'+s);
 EDIT101
+fi
+
+if [ -f "$target/apps/mobile-resident/src/screens/CreatePassScreen.tsx" ];then
+cat > "$target/apps/mobile-resident/src/screens/Visitor102.tsx" <<'VISITOR102'
+import React from "react";
+import {Pressable,Text,View,useWindowDimensions} from "react-native";
+import Svg,{Path} from "react-native-svg";
+const paths={
+ back:"M19 12H5M12 5l-7 7 7 7",
+ pass:"M3 4h18v16H3z M6 16q3-5 6 0 M11 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M15 9h3 M15 13h3",
+ activity:"M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
+ go:"M9 6l6 6-6 6"
+};
+function Icon({name,color,size=23}:{name:keyof typeof paths;color:string;size?:number}){
+ return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={paths[name]} fill="none" stroke={color} strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round"/></Svg>
+}
+export function VisitorHeader({back,title,busy}:{back:()=>void;title:string;busy?:boolean}){
+ return <View style={{flexDirection:"row",gap:13,alignItems:"center",paddingVertical:12}}>
+ <Pressable accessibilityLabel="Back" accessibilityRole="button" disabled={busy} onPress={back} style={({pressed})=>({width:48,height:48,borderRadius:24,alignItems:"center",justifyContent:"center",backgroundColor:pressed?"white":"#F6E5D9",borderColor:"#E3C5B2",borderWidth:1,opacity:busy?0.5:1})}><Icon name="back" color="#70321D"/></Pressable>
+ <View style={{flex:1}}><Text style={{color:"#944228",fontSize:11,fontWeight:"800",letterSpacing:1.5}}>VISITOR ACCESS</Text><Text accessibilityRole="header" style={{color:"#43251C",fontSize:23,fontWeight:"800"}}>{title}</Text></View></View>
+}
+export function VisitorNav({passes,activity,busy}:{passes?:()=>void;activity:()=>void;busy:boolean}){
+ const {width,fontScale}=useWindowDimensions();
+ return <View style={{flexDirection:width<355||fontScale>1.18?"column":"row",gap:10,marginVertical:10}}>
+ {(["pass","activity"] as const).map(k=>{
+ const main=k==="pass",action=main?passes:activity;if(!action)return null;
+ return <Pressable key={k} accessibilityRole="button" accessibilityLabel={main?"My visitor passes":"Visitor activity"} onPress={action} disabled={busy} style={({pressed})=>({flexGrow:1,flexBasis:width<355||fontScale>1.18?"auto":0,borderRadius:19,borderColor:pressed||main?"#923C24":"#E5C9B7",borderWidth:1,backgroundColor:main&&!pressed?"#923C24":"white",padding:14,opacity:busy?0.55:1,transform:[{scale:pressed?0.97:1}]})}>
+ {({pressed})=>{const c=main&&!pressed?"white":"#55291B";return <View style={{gap:10}}>
+ <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}><View style={{padding:8,borderRadius:13,backgroundColor:main&&!pressed?"#AD573E":"#F8E9DF"}}><Icon name={k} color={c}/></View><Icon name="go" size={18} color={c}/></View>
+ <Text style={{fontSize:16,fontWeight:"800",color:c}}>{main?"My passes":"Visitor activity"}</Text></View>}}
+ </Pressable>})}</View>
+}
+VISITOR102
 fi
