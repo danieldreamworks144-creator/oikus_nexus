@@ -203,10 +203,50 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
 console.log('M22 Guard PIN installed');
 PIN22
 
-# M84: Nexus dashboards and resident services Brick and Ivory dashboards
+# M85: Nexus dashboards and resident services Brick and Ivory dashboards
 node - "$target" <<'RES70'
 const fs=require('fs'),crypto=require('crypto'),root=process.argv[2]+'/apps/';
 const patch={
+  "mobile-guard/app.json": [
+    "2b6f078ad9656dc3a9fbd7cee29e7c71e2fd57472b9a1db45959c641864d9184",
+    [
+      [
+        7,
+        1,
+        "    \"splash\": {\n      \"backgroundColor\": \"#392018\",\n      \"image\": \"./src/screens/mark.png\",\n      \"resizeMode\": \"contain\"\n    },\n"
+      ],
+      [
+        12,
+        1,
+        "        \"UIBackgroundModes\": [\n          \"remote-notification\"\n        ]\n"
+      ],
+      [
+        16,
+        3,
+        "      \"permissions\": [\n        \"CAMERA\",\n        \"NOTIFICATIONS\"\n      ],\n      \"useNextNotificationsApi\": true,\n      \"adaptiveIcon\": {\n        \"foregroundImage\": \"./src/screens/foreground.png\",\n        \"backgroundColor\": \"#392018\"\n      }\n    },\n    \"icon\": \"./src/screens/mark.png\"\n"
+      ]
+    ]
+  ],
+  "mobile-resident/app.json": [
+    "b0909bc8ee50ff13df737b0a69a5a7b510f197010250eb6da000c9b0928cb360",
+    [
+      [
+        7,
+        1,
+        "      \"backgroundColor\": \"#AA4225\",\n      \"image\": \"./src/screens/mark.png\",\n      \"resizeMode\": \"contain\"\n"
+      ],
+      [
+        20,
+        1,
+        "      \"useNextNotificationsApi\": true,\n      \"adaptiveIcon\": {\n        \"foregroundImage\": \"./src/screens/foreground.png\",\n        \"backgroundColor\": \"#AA4225\"\n      }\n"
+      ],
+      [
+        29,
+        1,
+        "    ],\n    \"icon\": \"./src/screens/mark.png\"\n"
+      ]
+    ]
+  ],
   "mobile-resident/package.json": [
     "35d591dfbf3c4b75ad6a9b371012e7f2dea96b7a6bc5ccef196259c3038394d3",
     [
@@ -853,7 +893,7 @@ const patch={
       [
         55,
         16,
-        "\n  const [shown,reveal]=useState(false);\n  const [active,focus]=useState(\"\");\n  const {width,fontScale}=useWindowDimensions();\n  const slide=useRef(new Animated.Value(0)).current;\n  useEffect(()=>{\n    let mounted=true;\n    AccessibilityInfo.isReduceMotionEnabled().then(reduced=>{\n      if(!mounted||reduced)return;\n      slide.setValue(12);\n      Animated.timing(slide,{toValue:0,duration:240,useNativeDriver:true}).start();\n    }).catch(()=>{});\n    return ()=>{mounted=false;slide.stopAnimation();};\n  },[mode,stage,slide]);\n  const setup=mode===\"setup\",sms=mode===\"sms\",otp=sms&&stage===\"code\",guard=true;\n  const label=guard?\"PIN\":\"password\";\n  function field(title:string,hint:string,value:string,set:(v:string)=>void,kind:\"phone\"|\"secret\"|\"setup\"|\"otp\"|\"confirm\"){\n    const secret=kind===\"secret\"||kind===\"confirm\";\n    return <View style={{marginTop:19}}>\n      <Text style={s.label}>{title}</Text>\n      <View style={[s.field,active===kind&&{borderColor:\"#873B25\",backgroundColor:\"#FFF5EB\"}]}>\n        <TextInput accessibilityLabel={title} placeholder={hint} placeholderTextColor=\"#79665E\" style={s.input}\n          editable={!loading} value={value} autoCorrect={false} autoCapitalize=\"none\"\n          keyboardType={kind===\"phone\"?\"phone-pad\":secret&&!guard?\"default\":\"number-pad\"}\n          secureTextEntry={kind===\"setup\"||(secret&&!shown)}\n          maxLength={kind===\"phone\"?22:kind===\"setup\"?10:secret&&!guard?128:6}\n          onFocus={()=>focus(kind)} onBlur={()=>focus(\"\")}\n          onChangeText={v=>set(kind===\"phone\"?v.replace(/[\\s()-]/g,\"\"):v)}/>\n        {kind===\"secret\"&&<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel={(shown?\"Hide \":\"Show \")+label} style={{padding:13,minHeight:48,justifyContent:\"center\"}} onPress={()=>reveal(!shown)}>\n          <Text style={s.link}>{shown?\"Hide\":\"Show\"}</Text>\n        </TouchableOpacity>}\n      </View>\n    </View>\n  }\n  const narrow=width<355||fontScale>1.15;\n  return <KeyboardAvoidingView style={{flex:1,backgroundColor:\"#FFFCF9\"}} behavior={Platform.OS===\"ios\"?\"padding\":undefined}>\n    <ImageBackground source={require(\"./ivory.png\")} resizeMode=\"cover\" style={{flex:1}}>\n      <ScrollView keyboardShouldPersistTaps=\"handled\" keyboardDismissMode=\"on-drag\" contentContainerStyle={{paddingBottom:48,alignItems:\"center\"}}>\n        <ImageBackground source={require(\"./welcome.png\")} resizeMode=\"stretch\" style={{width:\"100%\",minHeight:Math.max(210,Math.min(width*.56,290)),paddingTop:46,paddingLeft:narrow?18:25,paddingBottom:62,backgroundColor:\"#58291D\"}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:10}}>\n            <Image source={require(\"./mark.png\")} accessible={false} style={{width:39,height:39}}/>\n            <Text style={{fontSize:20,fontWeight:\"800\",color:\"white\",flexShrink:1}}>Oikus Nexus</Text>\n          </View>\n          <Text accessibilityRole=\"header\" style={{fontSize:narrow?25:31,fontWeight:\"800\",color:\"white\",marginTop:9}}>{guard?\"Guard\":\"Resident\"}</Text>\n          <Text style={{fontSize:15,color:\"#FFF1E0\",marginTop:3}}>{guard?\"Gate security\":\"Your estate\"}</Text>\n        </ImageBackground>\n        <Animated.View style={[s.card,{paddingHorizontal:narrow?16:23,transform:[{translateY:slide}]}]}>\n          <Text style={s.title}>{setup?\"Set your \"+label:otp?\"Check your phone\":sms?\"Sign in by SMS\":\"Welcome back\"}</Text>\n          <Text style={s.hint}>{setup?\"Use the 10-digit code from your estate admin. \"+(guard?\"Choose a six-digit PIN.\":\"Choose a password with 12\u2013128 characters.\"):otp?\"Enter the six-digit code sent to \"+phone+\".\":sms?\"Use your registered number if SMS is enabled for your estate.\":\"Sign in with your registered number.\"}</Text>\n          {!otp&&field(\"Phone number\",\"+234  801 234 5678\",phone,setPhone,\"phone\")}\n          {setup&&field(\"Setup code\",\"10 digits\",code,setCode,\"setup\")}\n          {!sms&&field(setup?\"New \"+label:guard?\"PIN\":\"Password\",\"Enter your \"+label,pin,setPin,\"secret\")}\n          {setup&&field(\"Confirm \"+label,\"Repeat your \"+label,confirm,repeat,\"confirm\")}\n          {otp&&field(\"SMS code\",\"6 digits\",code,setCode,\"otp\")}\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{disabled:loading,busy:loading}} disabled={loading} style={[s.primary,loading&&{opacity:0.7}]} onPress={sms?otp?verify:requestOtp:submit}>\n            {loading?<ActivityIndicator color=\"white\" accessibilityLabel=\"Please wait\"/>:<Text style={s.cta}>{setup?\"Save \"+label:sms&&!otp?\"Send code\":\"Sign in   \u2192\"}</Text>}\n"
+        "\n  const [shown,reveal]=useState(false);\n  const [active,focus]=useState(\"\");\n  const {width,fontScale}=useWindowDimensions();\n  const slide=useRef(new Animated.Value(0)).current;\n  useEffect(()=>{\n    let mounted=true;\n    AccessibilityInfo.isReduceMotionEnabled().then(reduced=>{\n      if(!mounted||reduced)return;\n      slide.setValue(12);\n      Animated.timing(slide,{toValue:0,duration:240,useNativeDriver:true}).start();\n    }).catch(()=>{});\n    return ()=>{mounted=false;slide.stopAnimation();};\n  },[mode,stage,slide]);\n  const setup=mode===\"setup\",sms=mode===\"sms\",otp=sms&&stage===\"code\",guard=true;\n  const label=guard?\"PIN\":\"password\";\n  function field(title:string,hint:string,value:string,set:(v:string)=>void,kind:\"phone\"|\"secret\"|\"setup\"|\"otp\"|\"confirm\"){\n    const secret=kind===\"secret\"||kind===\"confirm\";\n    return <View style={{marginTop:19}}>\n      <Text style={s.label}>{title}</Text>\n      <View style={[s.field,active===kind&&{borderColor:\"#873B25\",backgroundColor:\"#FFF5EB\"}]}>\n        <TextInput accessibilityLabel={title} placeholder={hint} placeholderTextColor=\"#79665E\" style={s.input}\n          editable={!loading} value={value} autoCorrect={false} autoCapitalize=\"none\"\n          keyboardType={kind===\"phone\"?\"phone-pad\":secret&&!guard?\"default\":\"number-pad\"}\n          secureTextEntry={kind===\"setup\"||(secret&&!shown)}\n          maxLength={kind===\"phone\"?22:kind===\"setup\"?10:secret&&!guard?128:6}\n          onFocus={()=>focus(kind)} onBlur={()=>focus(\"\")}\n          onChangeText={v=>set(kind===\"phone\"?v.replace(/[\\s()-]/g,\"\"):v)}/>\n        {kind===\"secret\"&&<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel={(shown?\"Hide \":\"Show \")+label} style={{padding:13,minHeight:48,justifyContent:\"center\"}} onPress={()=>reveal(!shown)}>\n          <Text style={s.link}>{shown?\"Hide\":\"Show\"}</Text>\n        </TouchableOpacity>}\n      </View>\n    </View>\n  }\n  const narrow=width<355||fontScale>1.15;\n  return <KeyboardAvoidingView style={{flex:1,backgroundColor:\"#FFFCF9\"}} behavior={Platform.OS===\"ios\"?\"padding\":undefined}>\n    <ImageBackground source={require(\"./ivory.png\")} resizeMode=\"cover\" style={{flex:1}}>\n      <ScrollView keyboardShouldPersistTaps=\"handled\" keyboardDismissMode=\"on-drag\" contentContainerStyle={{paddingBottom:48,alignItems:\"center\"}}>\n        <ImageBackground source={require(\"./welcome.png\")} resizeMode=\"stretch\" style={{width:\"100%\",minHeight:Math.max(210,Math.min(width*.56,290)),paddingTop:46,paddingLeft:narrow?18:25,paddingBottom:62,backgroundColor:\"#58291D\"}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:10}}>\n            <Image source={require(\"./mark.png\")} accessible={false} style={{width:39,height:39,borderRadius:11}}/>\n            <Text style={{fontSize:20,fontWeight:\"800\",color:\"white\",flexShrink:1}}>Oikus Nexus</Text>\n          </View>\n          <Text accessibilityRole=\"header\" style={{fontSize:narrow?25:31,fontWeight:\"800\",color:\"white\",marginTop:9}}>{guard?\"Guard\":\"Resident\"}</Text>\n          <Text style={{fontSize:15,color:\"#FFF1E0\",marginTop:3}}>{guard?\"Gate security\":\"Your estate\"}</Text>\n        </ImageBackground>\n        <Animated.View style={[s.card,{paddingHorizontal:narrow?16:23,transform:[{translateY:slide}]}]}>\n          <Text style={s.title}>{setup?\"Set your \"+label:otp?\"Check your phone\":sms?\"Sign in by SMS\":\"Welcome back\"}</Text>\n          <Text style={s.hint}>{setup?\"Use the 10-digit code from your estate admin. \"+(guard?\"Choose a six-digit PIN.\":\"Choose a password with 12\u2013128 characters.\"):otp?\"Enter the six-digit code sent to \"+phone+\".\":sms?\"Use your registered number if SMS is enabled for your estate.\":\"Sign in with your registered number.\"}</Text>\n          {!otp&&field(\"Phone number\",\"+234  801 234 5678\",phone,setPhone,\"phone\")}\n          {setup&&field(\"Setup code\",\"10 digits\",code,setCode,\"setup\")}\n          {!sms&&field(setup?\"New \"+label:guard?\"PIN\":\"Password\",\"Enter your \"+label,pin,setPin,\"secret\")}\n          {setup&&field(\"Confirm \"+label,\"Repeat your \"+label,confirm,repeat,\"confirm\")}\n          {otp&&field(\"SMS code\",\"6 digits\",code,setCode,\"otp\")}\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{disabled:loading,busy:loading}} disabled={loading} style={[s.primary,loading&&{opacity:0.7}]} onPress={sms?otp?verify:requestOtp:submit}>\n            {loading?<ActivityIndicator color=\"white\" accessibilityLabel=\"Please wait\"/>:<Text style={s.cta}>{setup?\"Save \"+label:sms&&!otp?\"Send code\":\"Sign in   \u2192\"}</Text>}\n"
       ],
       [
         72,
@@ -983,7 +1023,7 @@ const patch={
       [
         56,
         56,
-        "    <ImageBackground source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><View style={ui80.head}><View style={{backgroundColor:ink80,padding:8,borderRadius:13}}><View style={{width:24,height:24,overflow:\"hidden\"}}><Image accessible={false} source={require(\"./icons80.png\")} style={{width:480,height:24,tintColor:\"white\"}}/></View></View>\n<View style={{flex:1}}><Text style={{fontWeight:\"800\",fontSize:17,color:ink80}}>Oikus Nexus</Text><Text numberOfLines={1} style={{color:\"#6B5046\",fontSize:12}}>Guard \u00b7 Gate operations</Text></View>\n<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel=\"Messages\" onPress={()=>setScreen({kind:\"messages\"})} style={{padding:10}}><Glyph n={15}/></TouchableOpacity>\n<TouchableOpacity onPress={onLogout}><Text style={ui80.link}>Sign out</Text></TouchableOpacity></View>\n    <ScrollView ref={deskScroll} style={{flex:1}} contentContainerStyle={{paddingHorizontal:16,paddingBottom:22}}>\n    <View style={ui80.row}><Text style={ui80.title}>Gate desk</Text><Text accessibilityLiveRegion=\"polite\" style={{color:online?\"#18503D\":\"#983120\",backgroundColor:online?\"#DEF2E9\":\"#FFE3DA\",padding:8,borderRadius:16,fontWeight:\"700\"}}>{online?\"Online\":\"Offline\"}</Text></View>\n    {!online&&<Text style={ui80.red}>Gate and parcel updates need a connection.</Text>}\n    {!!failed&&<TouchableOpacity style={s.failed} onPress={()=>setScreen({kind:\"failed\"})}><Text style={s.failedT}>{failed} failed to sync \u00b7 Review \u203a</Text></TouchableOpacity>}\n    <Banner guard open={()=>setScreen({kind:\"scan\"})}/>\n    <View style={ui80.row}><Text style={[ui80.title,{fontSize:19}]}>Gate actions</Text><Text style={ui80.link}>{pending} pending</Text></View>\n    <View style={ui80.grid}>\n    <Quick wide={narrow} n={8} title=\"Walk-in\" hint=\"Register guest\" open={()=>setScreen({kind:\"walkin\"})}/>\n    <Quick wide={narrow} n={9} title=\"Inside now\" hint=\"Visitors and exits\" open={()=>setScreen({kind:\"visitors\"})}/>\n    <Quick wide={narrow} n={4} title=\"Parcel desk\" hint=\"Record delivery\" open={()=>setScreen({kind:\"parcels\"})}/>\n    <Quick wide={narrow} n={10} title=\"Handover\" hint=\"Shift notes\" open={()=>gate(\"NOTE\")}/>\n    </View>\n    {([[\"Gate register\",\"Staff and vehicles\",()=>gate(\"STAFF\")],[\"Moving clearance\",\"Approved moves\",()=>setScreen({kind:\"desk\"})]] as [string,string,()=>void][]).map(([t,h,fn])=><TouchableOpacity key={t} style={{backgroundColor:\"white\",padding:15,borderRadius:15,borderColor:\"#EADFD6\",borderWidth:1,marginTop:10}} onPress={fn}><Text style={{color:ink80,fontWeight:\"800\"}}>{t} \u203a</Text><Text style={{color:\"#68483D\"}}>{h}</Text></TouchableOpacity>)}\n    <GuardPosition/></ScrollView><View style={{flexDirection:\"row\",paddingHorizontal:16,paddingVertical:8}}><TouchableOpacity accessibilityRole=\"button\" style={ui80.alert} onPress={()=>setScreen({kind:\"emergency\"})}><Glyph n={13}/><Text style={ui80.red}>Emergency</Text><Text style={{marginLeft:\"auto\",color:\"#9D1B23\",fontWeight:\"700\",flexShrink:1}}>Get help \u203a</Text></TouchableOpacity></View>\n    <Bar active=\"Desk\" items={[[12,\"Desk\",()=>deskScroll.current?.scrollTo({y:0})],[9,\"Visits\",()=>setScreen({kind:\"visitors\"})],[11,\"Patrols\",()=>gate(\"ROUND\")],[15,\"Messages\",()=>setScreen({kind:\"messages\"})]]}/></ImageBackground>\n"
+        "    <ImageBackground source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><View style={ui80.head}><Image accessible={false} source={require(\"./mark.png\")} style={{width:40,height:40,borderRadius:11}}/>\n<View style={{flex:1}}><Text style={{fontWeight:\"800\",fontSize:17,color:ink80}}>Oikus Nexus</Text><Text numberOfLines={1} style={{color:\"#6B5046\",fontSize:12}}>Guard \u00b7 Gate operations</Text></View>\n<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel=\"Messages\" onPress={()=>setScreen({kind:\"messages\"})} style={{padding:10}}><Glyph n={15}/></TouchableOpacity>\n<TouchableOpacity onPress={onLogout}><Text style={ui80.link}>Sign out</Text></TouchableOpacity></View>\n    <ScrollView ref={deskScroll} style={{flex:1}} contentContainerStyle={{paddingHorizontal:16,paddingBottom:22}}>\n    <View style={ui80.row}><Text style={ui80.title}>Gate desk</Text><Text accessibilityLiveRegion=\"polite\" style={{color:online?\"#18503D\":\"#983120\",backgroundColor:online?\"#DEF2E9\":\"#FFE3DA\",padding:8,borderRadius:16,fontWeight:\"700\"}}>{online?\"Online\":\"Offline\"}</Text></View>\n    {!online&&<Text style={ui80.red}>Gate and parcel updates need a connection.</Text>}\n    {!!failed&&<TouchableOpacity style={s.failed} onPress={()=>setScreen({kind:\"failed\"})}><Text style={s.failedT}>{failed} failed to sync \u00b7 Review \u203a</Text></TouchableOpacity>}\n    <Banner guard open={()=>setScreen({kind:\"scan\"})}/>\n    <View style={ui80.row}><Text style={[ui80.title,{fontSize:19}]}>Gate actions</Text><Text style={ui80.link}>{pending} pending</Text></View>\n    <View style={ui80.grid}>\n    <Quick wide={narrow} n={8} title=\"Walk-in\" hint=\"Register guest\" open={()=>setScreen({kind:\"walkin\"})}/>\n    <Quick wide={narrow} n={9} title=\"Inside now\" hint=\"Visitors and exits\" open={()=>setScreen({kind:\"visitors\"})}/>\n    <Quick wide={narrow} n={4} title=\"Parcel desk\" hint=\"Record delivery\" open={()=>setScreen({kind:\"parcels\"})}/>\n    <Quick wide={narrow} n={10} title=\"Handover\" hint=\"Shift notes\" open={()=>gate(\"NOTE\")}/>\n    </View>\n    {([[\"Gate register\",\"Staff and vehicles\",()=>gate(\"STAFF\")],[\"Moving clearance\",\"Approved moves\",()=>setScreen({kind:\"desk\"})]] as [string,string,()=>void][]).map(([t,h,fn])=><TouchableOpacity key={t} style={{backgroundColor:\"white\",padding:15,borderRadius:15,borderColor:\"#EADFD6\",borderWidth:1,marginTop:10}} onPress={fn}><Text style={{color:ink80,fontWeight:\"800\"}}>{t} \u203a</Text><Text style={{color:\"#68483D\"}}>{h}</Text></TouchableOpacity>)}\n    <GuardPosition/></ScrollView><View style={{flexDirection:\"row\",paddingHorizontal:16,paddingVertical:8}}><TouchableOpacity accessibilityRole=\"button\" style={ui80.alert} onPress={()=>setScreen({kind:\"emergency\"})}><Glyph n={13}/><Text style={ui80.red}>Emergency</Text><Text style={{marginLeft:\"auto\",color:\"#9D1B23\",fontWeight:\"700\",flexShrink:1}}>Get help \u203a</Text></TouchableOpacity></View>\n    <Bar active=\"Desk\" items={[[12,\"Desk\",()=>deskScroll.current?.scrollTo({y:0})],[9,\"Visits\",()=>setScreen({kind:\"visitors\"})],[11,\"Patrols\",()=>gate(\"ROUND\")],[15,\"Messages\",()=>setScreen({kind:\"messages\"})]]}/></ImageBackground>\n"
       ],
       [
         116,
@@ -1318,7 +1358,7 @@ const patch={
       [
         65,
         7,
-        "    <ImageBackground source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><View style={ui80.head}><View style={{backgroundColor:ink80,padding:8,borderRadius:13}}><View style={{width:24,height:24,overflow:\"hidden\"}}><Image accessible={false} source={require(\"./icons80.png\")} style={{width:480,height:24,tintColor:\"white\"}}/></View></View>\n<View style={{flex:1}}><Text style={{fontWeight:\"800\",fontSize:17,color:ink80}}>Oikus Nexus</Text><Text numberOfLines={1} style={{color:\"#6B5046\",fontSize:12}}>{me?.household?.[0]?.unit?.displayName || \"Resident\"}</Text></View>\n<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel=\"Notices\" onPress={()=>go80(\"Notices\")} style={{padding:10}}><Glyph n={2}/>{!!unread&&<Text style={{position:\"absolute\",right:0,top:0,color:rust80,fontWeight:\"800\"}}>{unread}</Text>}</TouchableOpacity>\n<TouchableOpacity onPress={onLogout}><Text style={ui80.link}>Sign out</Text></TouchableOpacity></View><View style={dash.c}><ScrollView key={tab} style={{flex:1}} keyboardShouldPersistTaps=\"handled\" contentContainerStyle={{paddingTop:12,paddingBottom:24}}>\n"
+        "    <ImageBackground source={require(\"./ivory.png\")} style={{flex:1,backgroundColor:\"#FFF9F3\"}}><View style={ui80.head}><Image accessible={false} source={require(\"./mark.png\")} style={{width:40,height:40,borderRadius:11}}/>\n<View style={{flex:1}}><Text style={{fontWeight:\"800\",fontSize:17,color:ink80}}>Oikus Nexus</Text><Text numberOfLines={1} style={{color:\"#6B5046\",fontSize:12}}>{me?.household?.[0]?.unit?.displayName || \"Resident\"}</Text></View>\n<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel=\"Notices\" onPress={()=>go80(\"Notices\")} style={{padding:10}}><Glyph n={2}/>{!!unread&&<Text style={{position:\"absolute\",right:0,top:0,color:rust80,fontWeight:\"800\"}}>{unread}</Text>}</TouchableOpacity>\n<TouchableOpacity onPress={onLogout}><Text style={ui80.link}>Sign out</Text></TouchableOpacity></View><View style={dash.c}><ScrollView key={tab} style={{flex:1}} keyboardShouldPersistTaps=\"handled\" contentContainerStyle={{paddingTop:12,paddingBottom:24}}>\n"
       ],
       [
         73,
@@ -1628,7 +1668,7 @@ const patch={
       [
         32,
         9,
-        "\n  const [shown,reveal]=useState(false);\n  const [active,focus]=useState(\"\");\n  const {width,fontScale}=useWindowDimensions();\n  const slide=useRef(new Animated.Value(0)).current;\n  useEffect(()=>{\n    let mounted=true;\n    AccessibilityInfo.isReduceMotionEnabled().then(reduced=>{\n      if(!mounted||reduced)return;\n      slide.setValue(12);\n      Animated.timing(slide,{toValue:0,duration:240,useNativeDriver:true}).start();\n    }).catch(()=>{});\n    return ()=>{mounted=false;slide.stopAnimation();};\n  },[mode,stage,slide]);\n  const setup=mode===\"setup\",sms=mode===\"sms\",otp=sms&&stage===\"code\",guard=false;\n  const label=guard?\"PIN\":\"password\";\n  function field(title:string,hint:string,value:string,set:(v:string)=>void,kind:\"phone\"|\"secret\"|\"setup\"|\"otp\"|\"confirm\"){\n    const secret=kind===\"secret\"||kind===\"confirm\";\n    return <View style={{marginTop:19}}>\n      <Text style={s.label}>{title}</Text>\n      <View style={[s.field,active===kind&&{borderColor:\"#873B25\",backgroundColor:\"#FFF5EB\"}]}>\n        <TextInput accessibilityLabel={title} placeholder={hint} placeholderTextColor=\"#79665E\" style={s.input}\n          editable={!loading} value={value} autoCorrect={false} autoCapitalize=\"none\"\n          keyboardType={kind===\"phone\"?\"phone-pad\":secret&&!guard?\"default\":\"number-pad\"}\n          secureTextEntry={kind===\"setup\"||(secret&&!shown)}\n          maxLength={kind===\"phone\"?22:kind===\"setup\"?10:secret&&!guard?128:6}\n          onFocus={()=>focus(kind)} onBlur={()=>focus(\"\")}\n          onChangeText={v=>set(kind===\"phone\"?v.replace(/[\\s()-]/g,\"\"):v)}/>\n        {kind===\"secret\"&&<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel={(shown?\"Hide \":\"Show \")+label} style={{padding:13,minHeight:48,justifyContent:\"center\"}} onPress={()=>reveal(!shown)}>\n          <Text style={s.link}>{shown?\"Hide\":\"Show\"}</Text>\n        </TouchableOpacity>}\n      </View>\n    </View>\n  }\n  const narrow=width<355||fontScale>1.15;\n  return <KeyboardAvoidingView style={{flex:1,backgroundColor:\"#FFFCF9\"}} behavior={Platform.OS===\"ios\"?\"padding\":undefined}>\n    <ImageBackground source={require(\"./ivory.png\")} resizeMode=\"cover\" style={{flex:1}}>\n      <ScrollView keyboardShouldPersistTaps=\"handled\" keyboardDismissMode=\"on-drag\" contentContainerStyle={{paddingBottom:48,alignItems:\"center\"}}>\n        <ImageBackground source={require(\"./welcome.png\")} resizeMode=\"stretch\" style={{width:\"100%\",minHeight:Math.max(210,Math.min(width*.56,290)),paddingTop:46,paddingLeft:narrow?18:25,paddingBottom:62,backgroundColor:\"#58291D\"}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:10}}>\n            <Image source={require(\"./mark.png\")} accessible={false} style={{width:39,height:39}}/>\n            <Text style={{fontSize:20,fontWeight:\"800\",color:\"white\",flexShrink:1}}>Oikus Nexus</Text>\n          </View>\n          <Text accessibilityRole=\"header\" style={{fontSize:narrow?25:31,fontWeight:\"800\",color:\"white\",marginTop:9}}>{guard?\"Guard\":\"Resident\"}</Text>\n          <Text style={{fontSize:15,color:\"#FFF1E0\",marginTop:3}}>{guard?\"Gate security\":\"Your estate\"}</Text>\n        </ImageBackground>\n        <Animated.View style={[s.card,{paddingHorizontal:narrow?16:23,transform:[{translateY:slide}]}]}>\n          <Text style={s.title}>{setup?\"Set your \"+label:otp?\"Check your phone\":sms?\"Sign in by SMS\":\"Welcome back\"}</Text>\n          <Text style={s.hint}>{setup?\"Use the 10-digit code from your estate admin. \"+(guard?\"Choose a six-digit PIN.\":\"Choose a password with 12\u2013128 characters.\"):otp?\"Enter the six-digit code sent to \"+phone+\".\":sms?\"Use your registered number if SMS is enabled for your estate.\":\"Sign in with your registered number.\"}</Text>\n          {!otp&&field(\"Phone number\",\"+234  801 234 5678\",phone,setPhone,\"phone\")}\n          {setup&&field(\"Setup code\",\"10 digits\",code,setCode,\"setup\")}\n          {!sms&&field(setup?\"New \"+label:guard?\"PIN\":\"Password\",\"Enter your \"+label,password,setPassword,\"secret\")}\n          {setup&&field(\"Confirm \"+label,\"Repeat your \"+label,confirm,repeat,\"confirm\")}\n          {otp&&field(\"SMS code\",\"6 digits\",code,setCode,\"otp\")}\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{disabled:loading,busy:loading}} disabled={loading} style={[s.primary,loading&&{opacity:0.7}]} onPress={sms?otp?verify:requestOtp:submit}>\n            {loading?<ActivityIndicator color=\"white\" accessibilityLabel=\"Please wait\"/>:<Text style={s.cta}>{setup?\"Save \"+label:sms&&!otp?\"Send code\":\"Sign in   \u2192\"}</Text>}\n"
+        "\n  const [shown,reveal]=useState(false);\n  const [active,focus]=useState(\"\");\n  const {width,fontScale}=useWindowDimensions();\n  const slide=useRef(new Animated.Value(0)).current;\n  useEffect(()=>{\n    let mounted=true;\n    AccessibilityInfo.isReduceMotionEnabled().then(reduced=>{\n      if(!mounted||reduced)return;\n      slide.setValue(12);\n      Animated.timing(slide,{toValue:0,duration:240,useNativeDriver:true}).start();\n    }).catch(()=>{});\n    return ()=>{mounted=false;slide.stopAnimation();};\n  },[mode,stage,slide]);\n  const setup=mode===\"setup\",sms=mode===\"sms\",otp=sms&&stage===\"code\",guard=false;\n  const label=guard?\"PIN\":\"password\";\n  function field(title:string,hint:string,value:string,set:(v:string)=>void,kind:\"phone\"|\"secret\"|\"setup\"|\"otp\"|\"confirm\"){\n    const secret=kind===\"secret\"||kind===\"confirm\";\n    return <View style={{marginTop:19}}>\n      <Text style={s.label}>{title}</Text>\n      <View style={[s.field,active===kind&&{borderColor:\"#873B25\",backgroundColor:\"#FFF5EB\"}]}>\n        <TextInput accessibilityLabel={title} placeholder={hint} placeholderTextColor=\"#79665E\" style={s.input}\n          editable={!loading} value={value} autoCorrect={false} autoCapitalize=\"none\"\n          keyboardType={kind===\"phone\"?\"phone-pad\":secret&&!guard?\"default\":\"number-pad\"}\n          secureTextEntry={kind===\"setup\"||(secret&&!shown)}\n          maxLength={kind===\"phone\"?22:kind===\"setup\"?10:secret&&!guard?128:6}\n          onFocus={()=>focus(kind)} onBlur={()=>focus(\"\")}\n          onChangeText={v=>set(kind===\"phone\"?v.replace(/[\\s()-]/g,\"\"):v)}/>\n        {kind===\"secret\"&&<TouchableOpacity accessibilityRole=\"button\" accessibilityLabel={(shown?\"Hide \":\"Show \")+label} style={{padding:13,minHeight:48,justifyContent:\"center\"}} onPress={()=>reveal(!shown)}>\n          <Text style={s.link}>{shown?\"Hide\":\"Show\"}</Text>\n        </TouchableOpacity>}\n      </View>\n    </View>\n  }\n  const narrow=width<355||fontScale>1.15;\n  return <KeyboardAvoidingView style={{flex:1,backgroundColor:\"#FFFCF9\"}} behavior={Platform.OS===\"ios\"?\"padding\":undefined}>\n    <ImageBackground source={require(\"./ivory.png\")} resizeMode=\"cover\" style={{flex:1}}>\n      <ScrollView keyboardShouldPersistTaps=\"handled\" keyboardDismissMode=\"on-drag\" contentContainerStyle={{paddingBottom:48,alignItems:\"center\"}}>\n        <ImageBackground source={require(\"./welcome.png\")} resizeMode=\"stretch\" style={{width:\"100%\",minHeight:Math.max(210,Math.min(width*.56,290)),paddingTop:46,paddingLeft:narrow?18:25,paddingBottom:62,backgroundColor:\"#58291D\"}}>\n          <View style={{flexDirection:\"row\",alignItems:\"center\",gap:10}}>\n            <Image source={require(\"./mark.png\")} accessible={false} style={{width:39,height:39,borderRadius:11}}/>\n            <Text style={{fontSize:20,fontWeight:\"800\",color:\"white\",flexShrink:1}}>Oikus Nexus</Text>\n          </View>\n          <Text accessibilityRole=\"header\" style={{fontSize:narrow?25:31,fontWeight:\"800\",color:\"white\",marginTop:9}}>{guard?\"Guard\":\"Resident\"}</Text>\n          <Text style={{fontSize:15,color:\"#FFF1E0\",marginTop:3}}>{guard?\"Gate security\":\"Your estate\"}</Text>\n        </ImageBackground>\n        <Animated.View style={[s.card,{paddingHorizontal:narrow?16:23,transform:[{translateY:slide}]}]}>\n          <Text style={s.title}>{setup?\"Set your \"+label:otp?\"Check your phone\":sms?\"Sign in by SMS\":\"Welcome back\"}</Text>\n          <Text style={s.hint}>{setup?\"Use the 10-digit code from your estate admin. \"+(guard?\"Choose a six-digit PIN.\":\"Choose a password with 12\u2013128 characters.\"):otp?\"Enter the six-digit code sent to \"+phone+\".\":sms?\"Use your registered number if SMS is enabled for your estate.\":\"Sign in with your registered number.\"}</Text>\n          {!otp&&field(\"Phone number\",\"+234  801 234 5678\",phone,setPhone,\"phone\")}\n          {setup&&field(\"Setup code\",\"10 digits\",code,setCode,\"setup\")}\n          {!sms&&field(setup?\"New \"+label:guard?\"PIN\":\"Password\",\"Enter your \"+label,password,setPassword,\"secret\")}\n          {setup&&field(\"Confirm \"+label,\"Repeat your \"+label,confirm,repeat,\"confirm\")}\n          {otp&&field(\"SMS code\",\"6 digits\",code,setCode,\"otp\")}\n          <TouchableOpacity accessibilityRole=\"button\" accessibilityState={{disabled:loading,busy:loading}} disabled={loading} style={[s.primary,loading&&{opacity:0.7}]} onPress={sms?otp?verify:requestOtp:submit}>\n            {loading?<ActivityIndicator color=\"white\" accessibilityLabel=\"Please wait\"/>:<Text style={s.cta}>{setup?\"Save \"+label:sms&&!otp?\"Send code\":\"Sign in   \u2192\"}</Text>}\n"
       ],
       [
         42,
@@ -1747,7 +1787,7 @@ for (const [file,[expected,changes]] of Object.entries(patch)){
  for(const [start,n,value] of changes.reverse())lines.splice(start,n,value);
  fs.writeFileSync(path,lines.join(''));
 }
-console.log('M84 Nexus dashboards and resident services installed');
+console.log('M85 Nexus dashboards and resident services installed');
 RES70
 # M60 setup notes (API server only, after deployment):
 # Admin > Residents & Units > Estate services: add a verified directory business,
@@ -6785,68 +6825,146 @@ AdHOHTuba7O0xx3vdSSWo/a4d/BtvxDmG8KnEKLEK9sMrunP5Dau5rLewRiu7AXLQzdwZ71ob2n9YYJJ
 0ABAdXc0odUmWIN7JMmkcD2XZ7/N4grOogb/XyAvu2egP7PBgochQJ7bsuNtUizem5s+Sjzhbq45btHAWoEaJvRv/qnRSZ8GuSY8xfPxgcy3YQ/hoHA41whm
 Zg2gz4976SBTigW6ZYzF9z31+2iE67lqpcLHHl+K1Z9ImZM5aVE/xN1cH08JoFfv1k26l+vDiQafU8cZfdJcDMMwDMOI/4f8H7bQ+SXzHYdHAAAAAElFTkSu
 QmCC`,
-mark0:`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
-wnSSUTr+DxRAKgQBApmyAAAAAElFTkSuQmCC`,
-mark1:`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
-TkSuQmCC`,
+mark0:`iVBORw0KGgoAAAANSUhEUgAABAAAAAQACAMAAABIw9uxAAABqlBMVEWqQiXMi3T88eTEeWHJg2znxLPrzbz/9+rkvqytSS3CdVz98+WqQyb/9unSloHXo46r
+RCj+9ujPkXvVnYerRSjaqJWvTDD98uX46NmwTzOyUjf88OP249TJhW377eD6693pybe7ZUy9alCsRyqwTjP+9ef+9Ofdrpv04NHGfWa+bFPx2sqsRir98+ar
+Qyfv1cTgtaLFemK0VjzAcVj67N6uSy6tSSziuqeuSi3t0MDjvKrBc1q5Ykfdr5z77uGtSCu2XEK4YEbCdl3w18j569znxLLDeGD35dflvq3Kh3D46dvqyrm8
+Z07szr3rzb3HgGm1Wj+/b1a3XkP56tzx2Mnox7bht6OyVDjy3M3qy7q0WDysRinIgWru0sK3X0Tmwa+vTTHLiXK5Y0ixUTXz3c6zVDn14tL25da2XEH46Nq4
+X0XmwbDesZ3w1se6ZEnoxbT88OKxUTb77+Lz3s+zVTr35te1WT7kvavy28zAcFjiuabkv63fs6DAcljt0cC1WT3y2su/b1fWoIvRlYDu08LBdFvZppHUm4av
+TTK/blWuTC/GfWX04NLftKEsaCZRAAAACXBIWXMAAAsTAAALEwEAmpwYAAAUDElEQVR42u3dCbukV1WG4TcQsjqQTsKQEFAZbAMKQgKBiAlJBMEJmRRwFpRB
+UcAZFZUgowj8Z6/LCxVJd7rqVNX37b3Xff+C08XZD53knHclAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALN69lmfAXT13ve9420+BWjpnntfWnX9vvt9EtDPq95f/+11r/ZZQDev
+/9n6oZ/8aZ8G9PJTP1H/65Uv83lAI898of6fT7zLZwJd/PkX68e8+S98KtDDC19bz/Gan/O5QAP3v/yldRPXH/gDnw2s7tMfr1v4vd/x6cDa3vRndUsPPebz
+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
+CIAACAACIAACgAAIAAiAAIAACAAIgAAgAAIgAAiAAAgAAiAAAoAACIAAIAACIAAIgAAIAAIgAAKAAAiAACAAAiAACIAACAACIAACgAAIgAAgAAIgAAiAAAgA
+AiAAAoAACIAAIAACIAAIgAAIAAIgAAKAAAiAACAAAiAACIAACAACIAACgAAIgAAgAAIgAAiAAAgAAiAAAoAACIAAIAACIAAIgAAIAAIgAAKAAAiAACAAAiAA
+CIAAgAAIAAiAAIAACAACIAACgAAIgAAgAAIgAAiAAAgAAiAAAoAACIAAIAACIAAIgAAIAAIgAAKAAAiAACAAAiAACIAACAACIAACgAAIgAAgAAIgAAiAAAgA
+AiAAAoAACIAAIAACIAAIgAAIAAIgAAKAAAiAACAAAiAACIAACACX8K07F3L/uT+d+1f6dL7lux0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAABo7evXBvDdQ7/ab1wbyjcO/bq/O8JX+3Xf7TzHXTWAOw/9aq/VUK4d+nXfOcJXe5fvdgRAAEAABAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAE
+QAAEAAEQAAFAAARAABAAARAABEAABAABEAABQAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAEQAAEAAEQAAFAAARAABAAARAABEAABAABEAABQAAEQAAQ
+AAEQAARAAAQAARAAAUAABEAAEAABEAAEQAAEAAEQAAFAAARAABAAARAABEAAQAAEAARAAEAABAABEAABQAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAE
+QAAEAAEQAAFAAARAABAAARAABEAABAABEAABQAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAEQAAEAAEQAAFAAARAABAAARAABEAABAABEAABQAAEQAAQ
+AAEQAARAAAQAARAAAUAABEAAEAABEAAEQAAEAAEQAAFAAAQABEAAQAAEAARAABAAARAABEAABAABEAABQAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAE
+QAAEAAEQAAFAAARAABAAARAABEAABAABEAABQAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAEQAAEAAEQAAHggr79ogE8duhX+50XDeU7h37dj43w1X7b
+dzsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAzfwX4MKcju9zHBwAAAAASUVORK5CYII=`,
+mark1:`iVBORw0KGgoAAAANSUhEUgAABAAAAAQACAMAAABIw9uxAAACKFBMVEU5IBi8eVO1dFA6IRleOSjQxLj+9un/9+rvm2m4qp/58OR1YVj68uVwXFKVhHqjk4g8
+Ixzz6t378+WwoZZCKiL88+aPfnTZzsKcjIFbRTzo3tH27eByXlT68eU9JB1FLSXu5dj47+Ps4tU+JR1tWU9NNi67rqLx6Ns/Jx7Gua7k2c3d0sa1p5xfSUBq
+VUzSxrpTPTSDcGZXQTjLvrNJMSlQOTH99eg7Ixuqmo+Jd22IdmyBbmRELCR7Z15HLydlUEfNwbXg1cm2qJ13Y1n99Of17N9IMCdLMyt6Zl1kT0aCb2Xz6d07
+IhrNwLRgSkHp4NPl289oUknf1MhQODBGLia3qZ4+Jh1sWE9VPjbHuq9AKB/CtKnb0MRvWlFZQzrr4dTUyb2/saZ9amHKvrJdSD/Et6tCKiGyo5jPw7diTERM
+NS3s49bXzL9ROjGAbWPv59re0seHdGv37uLh18tONy6Ecmjc0cWxopf27eFWPzdaRDvh1sp0YFfv5tnw59vJvLHj2cxdRz5rV05BKSDOwrbRxbq/sqd+a2LF
+t6xYQjlKMirBtKnVyr1TPDNSOzLm3ND78ubXzMBRMSNPNy9TMSSbioDl2s6nmI3Iu7C7raH07N/88+f17eD17OD58eTj2M3+9ej99OhMNCzMv7P/9un99em9
+sKTw5tr069747+L78+b+9+r/9urg1snCtamAbmS4qp7UyL3Dtqq0ppv58OV9aV+6raHRw7j4vlmiAAAACXBIWXMAAAsTAAALEwEAmpwYAAAYUElEQVR42u3d
+579tZXUF4JFcPTOg0ntRxAKiUWOMEkRTJKaIRiUgYnrvHSGFVNMNWKPpvff+7wXTFO4555599157v++az/Mhv5hPuZu9hpc1zhkzAQAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJjV
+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
+AABM678AQiUdiwrkorQAAAAASUVORK5CYII=`,
 welcome0:`iVBORw0KGgoAAAANSUhEUgAAAyAAAAHACAMAAABtdfzxAAADAFBMVEU+JB1UKiA5JR+BOCNDJx7/zpfPeVT/5MBWNih5Oiv0uIBnLB2TQyl5NSKXRCp9NyOA
 OCN/NyNqLR2XQimuTzF7NSKmSi9vMB6WQimOQChkKhx8NyNhKRuvUTKZQyqVQilAJx+HOyWWRCplKx1eJxuUQymRPyhpLR6sTzOPQCdiKhtmKxyjSC56NiLj
 nG2RQiiBOiWYRSuCOSSDOiOEOSSiSC14NSGmSS9gKByVQyqXRSyVRCqAOSSkSS54NSGUQSiTQShwMB+DOSR6NSFxMSB7NyOJPCanTC9+NyOSQCiIPCWYQypz
@@ -7216,79 +7334,59 @@ O0fZhsTjBpnCBkYNG40r+7iyHyW7xGOHD6YWNvX4sTEueHcC705kyCZx+bh7M1jAYdTIYWNGj653weMp
 AABJRU5ErkJggg==
 ART80
 fi
-if [ -d "$target/apps/mobile-resident/src/screens" ]; then base64 -d > "$target/apps/mobile-resident/src/screens/icons80.png" <<ART80
-iVBORw0KGgoAAAANSUhEUgAAA8AAAAAwCAMAAADpcuMtAAACfFBMVEVMaXGkRCqlQyr/AACnRyekRCmlQy2lRCqlQymlQyqlQyqiRS6qVQB/fwClRCmqPyqk
-QyqlPyalQyqlQymhQyikRCqZTDOkQymqRCKiRSilQymqSCSlQimkRCmlRCmkQyq/Pz2lRCqjSCSlQyqkQyukQyqkRCekQimcOiekQymlRCmkQyqkRCmlRCqk
-QymlRCqkQymkQymkQymlRCqlQymlRCqlRCmlQymkRCmlRCqlQymlQyikQyqlQymkRCqlQyqlSy2sRCGlQyqlRCmlRCmnQSulQyuiRSalRCqiRS6lRCqkRCml
-QymmRSuqRiqkQyqlQyqlQyikQymmQiylRCmlRCqkRCmlQymmQymlRCqlRCmkQSmlQyqkQymlQyiiRiukRCmlRCmlRCmlRCmZMzOlRCqkRSqkQymlQyqlQyqj
-RSinQSulQymlRCqlRCmkQymmQyqlRCmlQymlRCmkRCqmRCilQymlQymlRCqkRSqqVSqkRCqkQymlRCikRCmlRCmhRSqlRCmlQymlQymmQiylRCmlQymjQyaj
-QyqkQymkRCqkQyqmQSmmRCqjQyujRyilRCmqPyqkRCmkRCqlRCmjPy2mRCmlQyulRCqlQyqlQymlQymkQyqkRCqkQymkRSqjQyukRCqlRCmlQyqlQymqOByl
-QymfPy+kRCmjRimkQymkRCmlRSmlRCqjQSekRCqlRCmjQiikRCmlQymkRCqkQymjRCikQymlQimlQymlQymkQymlRCqnQyikQimkQyqlQiikRCmmRCqlRSun
-RiulQyqkRCmlRCqjRCmkRCqjQiqkRCqlQyqlRCqmQymlRCilRCn/AACkRCqlRCrzhKvsAAAA03RSTlMA/o8BIMkid3XM8QsDAvoM/BT9iBP2CvkPLPUVSHRK
-5QTkDnJM+C12DcsleaTOsvc97dfYW35pgLfyvTm1n3PCEQfHvuEjUyE7Fuz7RSgS6qpeghd6tof0NruhH+Z8ai/Gb6jjBWxrpqJBUTplid3ibdVn8LRL0M/T
-MAbwbj/omR6/l4wujpoaX9avwCu1NRmzGPPZqxxVR4Ou6bqEWk5gQJbKkNsJ7hCsJLjRM7An1IYxXcSnYThwUK2Uk3gmY9pY51mIHd/cnUPrVIr9/vZ3pQLN
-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
+if [ -d "$target/apps/mobile-resident/src/screens" ]; then base64 -d > "$target/apps/mobile-resident/src/screens/foreground.png" <<ART80
+iVBORw0KGgoAAAANSUhEUgAABAAAAAQACAMAAABIw9uxAAABjFBMVEVMaXH/+Ov/9+r/9+n/9uv/9un/+ej/9en/9un//9//9+r/9un/////9+r/9un/////
+9ub/9un/9un/+Or/9+n/9u3/////9ev//+X/9un/9ur/9+n/9+v/9+r/////9+n/8PD/9+n/9ev/9+v//+7/9+r/+ej/9ur/9ur/9ur/9un/9un/////////
+/+n/9un/9un/9+r/9un/9ur/9ur/8uX//9r/+ef/9un/9ur/+Or/9un/+Or/9un/+Ov/9+r/9+r/9+n/9+f/9+j/9+n/+Oz/9Or/9un/9ur/9un/+Or/9+r/
+9un/9+n//+L/+ef/9+n/8+f/9un/9+r/9un/9ur/9en/9+r//+z/9ur/9+r/9ur/9+j/9ej/9+n/9ur/9un/9ej/9+n/9+n/9+n/9ur//+v/9+r/9+n/9+n/
+9+n/9un/9+n/9un/9On/9+r/9+r/9+r/9+r/8eT/9uv/9ur/9ur/9+j/9+n/9+n/9ur/9Or/9ef/8+j/9ez/9u7/8ub/9+r/9ur/9+pkJZlwAAAAg3RSTlMA
+J66DWrQtVPoIi/4BiHcCH/yRb4AdBTQK2NNIQekDyhHmGmYP6i709viZmwQGDPv9o173uhQHK73fJvIl703H7M0hRagpMrI+tkxi1uQJLO4W8KI7sFPEDtDg
+3CI4pz21UMHJy1cNY+Hj7fEk+Rirr8XPE1vb80PA4t4xNxcbHhWJt6Jw2OMAAAAJcEhZcwAACxMAAAsTAQCanBgAAA+LSURBVHja7d0Hl51VFcfhDUIIplJC
+SVSagAVBBEISUey9K/Yuttg7NZTzxZW1WFkxmblz3/uee8+7z3meL5DJXXN+lsn8dwQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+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
+wM1lWTa+TnDTwv4i1oERAAEAARAAEAABAAEQABAAAQABEAAQAAEAARAAEAABAAEQABAAAQABEAAQAAEAARAAEAABAAEQABAAAQABEAAQAAEAARAAEAABAAEQ
+ABAAAQABEAAEQAAEAAEQAAFAAARAABAAARAABEAABAABEAABQAAEQAAQAAEQAARAAAQAARAAAUAABEAAEAABEAAEQAB8byEAAgACIAAgAAIAAiAAIAACAAIg
+ACAAAgACIAAgAAIAAiAAIAACAAIgACAAAgACIAAgAAIAAiAAIAACAAIgACAAAgACIAAgAAIAAiAAIAACAAIgAAiAAAgAAiAAAoAACIAAIAACIAAIgAAIAAIg
+AAKAAAiAACAAAiAACIAACAC5nbhhWU5t+hc5tbC/yAnfWwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADdO3t4my6s+JOfPrwDT6/4Ai5s9U8+63uLGP08
++HUr/uRDuzjSfWjFF3Cd8+AIgAAIAAIgAAKAAAiAACAAAiAACIAACAACIAACgAAIgAAgAAIgAAiAAAgAAiAAAoAACIAAIAACIAAIgAAIAAIgACAAAgACIAAg
+AAIAAiAAIAACAAIgACAAAgACIAAgAAIAAiAAIAACAAIgACAAAgACIAAgAAIAAiAAIAACAAIgACAAAgACIAAgAAIAAiAAIAACgAAIgAAgAAIgAAiAAAgAAiAA
+AoAACIAAIAACIAAIgAAIAAIgAAKAAAiAACAAAiAACIAACAACIAACgAAIgAAgAAIAAiAAIAACAAIgACAAAgACIAAgAAIAAiAAIAACAAIgACAAAgACIAAgAAIA
+AiAAIAACAAIgACAAAgACIAAgAAIAB7njxm26tOJPPnnjDpxc8QVc2uqffIfvLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAoH//BZcI
+7ZTtcaCiAAAAAElFTkSuQmCC
 ART80
 fi
 if [ -d "$target/apps/mobile-guard/src/screens" ]; then base64 -d > "$target/apps/mobile-guard/src/screens/hero80.png" <<ART80
@@ -7400,7 +7498,131 @@ cMcudJghnuTAbNhqTjHuGC6K4qKo5zBCPMnhmYSU8dh1uO2M284BwwKx3y0DHIUtmTh6LK7s48p+gMsR
 etTYsR95oHgKiqcE8EJcctOkn906ZvwERwD/P8F4qTow0XNWAAAAAElFTkSuQmCC
 ART80
 fi
-if [ -d "$target/apps/mobile-guard/src/screens" ]; then base64 -d > "$target/apps/mobile-guard/src/screens/icons80.png" <<ART80
+if [ -d "$target/apps/mobile-guard/src/screens" ]; then base64 -d > "$target/apps/mobile-guard/src/screens/foreground.png" <<ART80
+iVBORw0KGgoAAAANSUhEUgAABAAAAAQACAMAAABIw9uxAAACGVBMVEVMaXH/9un/9+r/9+numWvvmmj/9un//9//9+nvm2n/9+n/////9un/9ub/////9+n/
+9un/9un/9ur/9ev/////9un/9ur/9+r/9un//+v/9+j/9+v//+n/9+r/9ev/////+ej/9un/////9+n/9ur/9+r/9ez/9un/7+//9un/9un/9+r/9+n/+Or/
+9+j/+ej//+z/+Or/9+n/9u7/9+n/9+n/9ur/////9+n/9ev/+Ov//+X/9+n/9+r/9un//+7/9ur/9u3/9+v/9+r/9ur/9ur/8PD/9ur/9un/9un/9un//9r/
+9ur/8uX/+Or/9un/9+r/9Or/9un/9+r//+L/9+r/9+n/9+f/9ur/9+r/+Oz/9ur/9un/9un/9+n/+ef/9+n/8+f/9un/9un/9en/9+r/9+r/9ur/9+n/9ej/
+9+n/9ur/9+r/9+n/9On/9+r/8eT/9uv/9ur/+Or/9+n/9un/9ef/9ur/9+n/9ur/+Or/+ef/9+n/9un/+Ov/9en/9ur/9+n/9+r/9+j/9Or/9+r/9+r/9uv/
+9ur/9+j/9ej/9un/9+n/9+n/8+j/9ur/8ub/9+num2f/9+rxl2f/9un/9ur/+Oj/9+n/9+n/9+v/9ej/9+r/9ur/9+n/9en/9un/9+r/9+r/9+r/9ur/9ez/
+9un/9+r/9+r/9+r/9+j/9+v/9un/9+r/9uv/9+r/9+rvm2n/9umlTtglAAAAsHRSTlMAkYuDLYH8CKXX5gHxHwKAd/64Mwb686P7DUVmDM8aAy6ZBOP0iBu+
+ENWyqmFLaC0Ob+EeyszSBUc0TgpI6tgP0x1B6fb3Efib/V4HuhRMvaIx+ccJ7M0h0KspPrbW5CzuFvA7U8Tg3qdQwVdjJBivE1vbJuLyN9+osCUr7e9NVD3L
+xUMyYq5a3CI4tcnAF5IVqWyJJdm3T/Dy9dv4/vH9PNHr7/s21KSy0OWCr4f04bMQ1RwAAAAJcEhZcwAACxMAAAsTAQCanBgAABJxSURBVHja7d3no2VXWQbw
+Z1AnkEIymAwDCSGExIKFqklkqFLUwYQgUuxYCNgoBiISOor0jooN7BWW/oUSCXFMJjP33LPPWnvt9/f7ksy3m52z3rl3PXc/bwIAAAAAAAAAAAAAAAAAAAAA
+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
+ART80
+fi
+
+for role in guard resident; do
+  ui="$target/apps/mobile-$role/src/screens"
+  if [ -d "$ui" ]; then
+    cat > "$ui/Press82.tsx" <<'PRESS82'
+import {Children,cloneElement,isValidElement,type ReactNode} from "react";
+import {Pressable as NativePress,Text,View,ImageBackground,StyleSheet,type ButtonProps,type PressableProps} from "react-native";
+const ink="#572B1C";
+const styles=StyleSheet.create({
+ down:{backgroundColor:"#FFFFFF",borderColor:ink,opacity:1},
+ label:{color:ink,backgroundColor:"#FFFFFF",opacity:1},
+ hide:{opacity:0},
+ button:{minHeight:44,justifyContent:"center",alignItems:"center",paddingVertical:10,paddingHorizontal:14,borderRadius:10},
+ title:{fontWeight:"700",color:"white",textAlign:"center"}
+});
+function highlight(nodes:ReactNode):ReactNode{
+ return Children.map(nodes,node=>{
+  if(!isValidElement<any>(node))return node;
+  const p=node.props;
+  if(node.type===Text)return cloneElement(node,{style:[p.style,styles.label]},highlight(p.children));
+  if(node.type===ImageBackground)return cloneElement(node,{imageStyle:[p.imageStyle,styles.hide],style:[p.style,styles.down]},highlight(p.children));
+  if(node.type===View)return cloneElement(node,{style:[p.style,styles.down]},highlight(p.children));
+  return node;
+ });
+}
+export function Pressable({style,children,disabled,...props}:PressableProps){
+ return <NativePress accessibilityRole="button" {...props} disabled={disabled}
+ style={state=>[typeof style==="function"?style(state):style,state.pressed&&!disabled&&styles.down]}>
+ {state=>{
+ const body=typeof children==="function"?children(state):children;
+ return state.pressed&&!disabled?highlight(body):body;
+ }}
+ </NativePress>;
+}
+export const TouchableOpacity=Pressable;
+export function Button({title,color,disabled,onPress,accessibilityLabel,testID}:ButtonProps){
+ return <Pressable disabled={disabled} onPress={onPress} accessibilityLabel={accessibilityLabel??title} testID={testID}
+ style={[styles.button,{backgroundColor:disabled?"#EDE2D9":color||"#89351F"}]}>
+ <Text style={[styles.title,disabled&&{color:"#72584A"}]}>{title}</Text></Pressable>;
+}
+import {Image} from "react-native";
+export function Heading({children,group,n}:{children:ReactNode;group:string;n:number}){
+ return <View style={{flexDirection:"row",alignItems:"center",gap:12,padding:14,borderRadius:18,backgroundColor:"#492419",marginVertical:8}}>
+ <View style={{backgroundColor:"#FFECDB",padding:10,borderRadius:14}}><View style={{width:24,height:24,overflow:"hidden"}}><Image accessible={false} source={require("./icons80.png")} style={{width:480,height:24,left:-24*n}}/></View></View>
+ <View style={{flex:1}}><Text style={{fontSize:11,letterSpacing:1.4,fontWeight:"700",color:"#FFD6B7"}}>{group}</Text><Text accessibilityRole="header" style={{fontSize:21,fontWeight:"800",color:"white",marginTop:3}}>{children}</Text></View>
+ </View>
+}
+export function Panel({children,title}:{children:ReactNode;title:string}){
+ return <View style={{padding:14,marginVertical:8,gap:7,borderWidth:1,borderColor:"#E7D2C4",borderRadius:17,backgroundColor:"white"}}>
+ <Text accessibilityRole="header" style={{fontSize:17,fontWeight:"800",color:"#77321E",paddingLeft:10,borderLeftWidth:4,borderColor:"#B64B29"}}>{title}</Text>{children}</View>
+}
+export const note83=StyleSheet.create({info:{backgroundColor:"#FBEDE2",color:"#613423",borderRadius:12,padding:13,fontSize:14,lineHeight:21,marginVertical:6},body:{fontSize:15,lineHeight:22,color:"#503528"},empty:{padding:17,borderWidth:1,borderColor:"#DCC7B8",borderRadius:14,backgroundColor:"#FFFBF7",color:"#6D5042",textAlign:"center",marginVertical:8}});
+PRESS82
+  fi
+done
+
+for role in guard resident; do
+  ui="$target/apps/mobile-$role/src/screens"
+  if [ -d "$ui" ]; then
+    base64 -d > "$ui/icons80.png" <<'SHARED85'
 iVBORw0KGgoAAAANSUhEUgAAA8AAAAAwCAMAAADpcuMtAAACfFBMVEVMaXGkRCqlQyr/AACnRyekRCmlQy2lRCqlQymlQyqlQyqiRS6qVQB/fwClRCmqPyqk
 QyqlPyalQyqlQymhQyikRCqZTDOkQymqRCKiRSilQymqSCSlQimkRCmlRCmkQyq/Pz2lRCqjSCSlQyqkQyukQyqkRCekQimcOiekQymlRCmkQyqkRCmlRCqk
 QymlRCqkQymkQymkQymlRCqlQymlRCqlRCmlQymkRCmlRCqlQymlQyikQyqlQymkRCqlQyqlSy2sRCGlQyqlRCmlRCmnQSulQyuiRSalRCqiRS6lRCqkRCml
@@ -7473,60 +7695,6 @@ ticon8Zl05JBHFqoTw+uO+DbOo6F7MmY01qYkPEmNaIk/c2MiBzwnZpNP+CbVn+/aJvkTWmtrcpnHCBO
 i5kmkTMlUdPC5ASn9if1gO9sU39KOQVHLP+xSE39ROwhT/8BB3x3AG4UAiPlcxQijz6b1gHrNtkcTeIK/sW3+LTuVCfgLoNVspeZHlO22hzNq8GLA38AdQds
 Tv3teaw8iPGP7LiiTaKmrY+YYi0sVJQFsfXLGmHJcGpusXAKY27xXGuVLwoXSLcM1wwfZ2ini4SHvuyI7q4CJeOCFhR91QrJNHXMhIRBHVUfR0ioqLD0pY4i
 iiiiiCKKKKKIIooooogiiiiiiCKKKLj2wv8DE83NgIEgKksAAAAASUVORK5CYII=
-ART80
-fi
-
-for role in guard resident; do
-  ui="$target/apps/mobile-$role/src/screens"
-  if [ -d "$ui" ]; then
-    cat > "$ui/Press82.tsx" <<'PRESS82'
-import {Children,cloneElement,isValidElement,type ReactNode} from "react";
-import {Pressable as NativePress,Text,View,ImageBackground,StyleSheet,type ButtonProps,type PressableProps} from "react-native";
-const ink="#572B1C";
-const styles=StyleSheet.create({
- down:{backgroundColor:"#FFFFFF",borderColor:ink,opacity:1},
- label:{color:ink,backgroundColor:"#FFFFFF",opacity:1},
- hide:{opacity:0},
- button:{minHeight:44,justifyContent:"center",alignItems:"center",paddingVertical:10,paddingHorizontal:14,borderRadius:10},
- title:{fontWeight:"700",color:"white",textAlign:"center"}
-});
-function highlight(nodes:ReactNode):ReactNode{
- return Children.map(nodes,node=>{
-  if(!isValidElement<any>(node))return node;
-  const p=node.props;
-  if(node.type===Text)return cloneElement(node,{style:[p.style,styles.label]},highlight(p.children));
-  if(node.type===ImageBackground)return cloneElement(node,{imageStyle:[p.imageStyle,styles.hide],style:[p.style,styles.down]},highlight(p.children));
-  if(node.type===View)return cloneElement(node,{style:[p.style,styles.down]},highlight(p.children));
-  return node;
- });
-}
-export function Pressable({style,children,disabled,...props}:PressableProps){
- return <NativePress accessibilityRole="button" {...props} disabled={disabled}
- style={state=>[typeof style==="function"?style(state):style,state.pressed&&!disabled&&styles.down]}>
- {state=>{
- const body=typeof children==="function"?children(state):children;
- return state.pressed&&!disabled?highlight(body):body;
- }}
- </NativePress>;
-}
-export const TouchableOpacity=Pressable;
-export function Button({title,color,disabled,onPress,accessibilityLabel,testID}:ButtonProps){
- return <Pressable disabled={disabled} onPress={onPress} accessibilityLabel={accessibilityLabel??title} testID={testID}
- style={[styles.button,{backgroundColor:disabled?"#EDE2D9":color||"#89351F"}]}>
- <Text style={[styles.title,disabled&&{color:"#72584A"}]}>{title}</Text></Pressable>;
-}
-import {Image} from "react-native";
-export function Heading({children,group,n}:{children:ReactNode;group:string;n:number}){
- return <View style={{flexDirection:"row",alignItems:"center",gap:12,padding:14,borderRadius:18,backgroundColor:"#492419",marginVertical:8}}>
- <View style={{backgroundColor:"#FFECDB",padding:10,borderRadius:14}}><View style={{width:24,height:24,overflow:"hidden"}}><Image accessible={false} source={require("./icons80.png")} style={{width:480,height:24,left:-24*n}}/></View></View>
- <View style={{flex:1}}><Text style={{fontSize:11,letterSpacing:1.4,fontWeight:"700",color:"#FFD6B7"}}>{group}</Text><Text accessibilityRole="header" style={{fontSize:21,fontWeight:"800",color:"white",marginTop:3}}>{children}</Text></View>
- </View>
-}
-export function Panel({children,title}:{children:ReactNode;title:string}){
- return <View style={{padding:14,marginVertical:8,gap:7,borderWidth:1,borderColor:"#E7D2C4",borderRadius:17,backgroundColor:"white"}}>
- <Text accessibilityRole="header" style={{fontSize:17,fontWeight:"800",color:"#77321E",paddingLeft:10,borderLeftWidth:4,borderColor:"#B64B29"}}>{title}</Text>{children}</View>
-}
-export const note83=StyleSheet.create({info:{backgroundColor:"#FBEDE2",color:"#613423",borderRadius:12,padding:13,fontSize:14,lineHeight:21,marginVertical:6},body:{fontSize:15,lineHeight:22,color:"#503528"},empty:{padding:17,borderWidth:1,borderColor:"#DCC7B8",borderRadius:14,backgroundColor:"#FFFBF7",color:"#6D5042",textAlign:"center",marginVertical:8}});
-PRESS82
+SHARED85
   fi
 done
