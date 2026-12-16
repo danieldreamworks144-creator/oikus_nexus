@@ -7203,3 +7203,71 @@ export default function Finance100(){
  </main>
 }
 UI100
+
+# M101
+if [ -f "$target/apps/mobile-resident/src/screens/HomeScreen.tsx" ];then
+cat > "$target/apps/mobile-resident/src/screens/Chat101.tsx" <<'CHAT101'
+import React,{useEffect,useRef,useState} from "react";
+import {AccessibilityInfo,Animated,Pressable,View} from "react-native";
+import Svg,{Path,Circle} from "react-native-svg";
+export type Desk101="SECURITY"|"MANAGEMENT";
+function Bubble({desk,open}:{desk:Desk101;open:(d:Desk101)=>void}){
+ const guard=desk==="SECURITY",ink=guard?"#973C24":"#523022";
+ const lift=useRef(new Animated.Value(0)).current;
+ const [motion,allow]=useState(false);
+ useEffect(()=>{
+  let alive=true;
+  const sub=AccessibilityInfo.addEventListener("reduceMotionChanged",v=>allow(!v));
+  AccessibilityInfo.isReduceMotionEnabled().then(v=>{if(alive)allow(!v)}).catch(()=>{});
+  return()=>{alive=false;sub.remove()};
+ },[]);
+ useEffect(()=>{
+  if(!motion)return;
+  const move=(toValue:number,duration:number)=>Animated.timing(lift,{toValue,duration,useNativeDriver:true,isInteraction:false});
+  const anim=Animated.sequence([Animated.delay(guard?100:280),move(-5,210),move(0,260),move(-2,150),move(0,180)]);
+  anim.start();return()=>{anim.stop();lift.setValue(0)}
+ },[motion,lift,guard]);
+ return <Pressable accessibilityRole="button" accessibilityLabel={guard?"Chat with Security":"Chat with Management"} onPress={()=>open(desk)}
+ style={({pressed})=>({flex:1,minWidth:60,minHeight:70,borderWidth:1,borderColor:ink,borderRadius:21,alignItems:"center",justifyContent:"center",backgroundColor:pressed?"white":ink})}>
+ {({pressed})=>{
+  const c=pressed?ink:"white";
+  return <Animated.View style={{transform:[{translateY:lift},{scale:pressed&&motion?0.9:1}]}}>
+   <Svg width={56} height={50} viewBox="0 0 56 50">
+   <Path d="M14 4 H42 Q52 4 52 14 V29 Q52 39 42 39 H25 L13 46 L15 39 Q4 39 4 29 V14 Q4 4 14 4Z" stroke={c} strokeWidth={2.5} strokeLinejoin="round" fill="none"/>
+   <Path d={guard?"M28 10 L38 14 V21 Q38 29 28 34 Q18 29 18 21 V14 Z M23 21 L27 25 L33 18":"M16 32 H40 M19 32 V12 H36 V32 M25 32 V26 H30 V32 M24 17 H25 M30 17 H31 M24 21 H25 M30 21 H31"} stroke={c} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+   {[0,1,2].map(i=><Circle key={i} cx={41+i*5} cy={44} r={1.5} fill={c}/>)}
+   </Svg>
+  </Animated.View>
+ }}
+ </Pressable>
+}
+export default function Chat101({open}:{open:(d:Desk101)=>void}){
+ return <View style={{width:"100%",flexDirection:"row",gap:12,marginVertical:12}}>
+ <Bubble desk="SECURITY" open={open}/><Bubble desk="MANAGEMENT" open={open}/>
+ </View>
+}
+
+CHAT101
+node - "$target" <<'EDIT101'
+const fs=require("fs"),p=process.argv[2]+"/apps/mobile-resident/src/screens/HomeScreen.tsx";
+let s=fs.readFileSync(p,"utf8");
+function sub(a,b){if(!s.includes(a))throw Error("M101 missing "+a);s=s.replace(a,()=>b)}
+const row=s.split("\n").find(l=>l.includes("Messages · Security or Management ›"));
+if(!row)throw Error("Missing Resident shortcut");
+const icons='<Chat101 key="messages" open={desk=>setScreen({kind:"messages",desk})}/>';
+sub(row,icons);
+sub('const tile=(x:typeof destinations[number])=>','const tile=(x:typeof destinations[number])=>x[0]==="messages"?'+icons+':');
+sub('{ kind:"messages" }','{ kind:"messages";desk?:Desk101 }');
+sub('return <EstateMail back=', 'return <EstateMail initial={screen.desk} back=');
+sub('function EstateMail({back}:{back:()=>void})','function EstateMail({back,initial}:{back:()=>void;initial?:Desk101})');
+sub('const m=useEstateMail(),scroll=useRef<ScrollView>(null);',`const m=useEstateMail(),scroll=useRef<ScrollView>(null);
+ const pending101=useRef(initial);
+ useEffect(()=>{
+  if(!pending101.current||!m.box||m.thread)return;
+  const channel=m.channels.find(x=>x.owner===m.box.me&&x.desk===pending101.current);
+  pending101.current=undefined;
+  if(channel)m.select(channel);
+ },[m.box,m.thread]);`);
+fs.writeFileSync(p,'import Chat101,{type Desk101} from "./Chat101";\n'+s);
+EDIT101
+fi
