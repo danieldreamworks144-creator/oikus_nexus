@@ -7144,3 +7144,62 @@ export default function Report99(){
  </main>
 }
 UI99
+
+# M100
+node - "$target" <<'FIN100'
+const fs=require('fs'),dir=process.argv[2]+'/apps/',api=dir+'api/src/me/';
+function add(file,mark,text){
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes(mark))throw Error('Unexpected source '+file);
+ fs.writeFileSync(file,src.replace(mark,()=>text+mark));
+}
+add(api+'me.service.ts','  async report99(',"  async finance100(u:AuthUser & {impersonatedBy?:string|null},month:string){\n    const estateId=requireEstate(u);\n    if(u.role!==\"ESTATE_ADMIN\")throw new ForbiddenException();\n    if(!/^20\\d\\d-(0[1-9]|1[0-2])$/.test(month))throw new BadRequestException(\"Choose a valid month\");\n    const [year,m]=month.split(\"-\").map(Number),now=new Date();\n    const day=(d:Date)=>new Date(d.getTime()+3600000).toISOString().slice(0,10);\n    return withTenant(estateId,async tx=>{\n      await this.member(tx,u);\n      const charges=await tx.charge.findMany({where:{estateId,currency:\"NGN\",dueDate:{gte:new Date(Date.UTC(year,m-1,1,-1)),lt:new Date(Date.UTC(year,m,1,-1))}},orderBy:[{dueDate:\"asc\"},{id:\"asc\"}]});\n      const units=await tx.unit.findMany({where:{estateId},select:{id:true,label:true,block:true}});\n      const names=new Map(units.map(v=>[v.id,[v.block,v.label].filter(Boolean).join(\" \")]));\n      const payments=await tx.payment.groupBy({by:[\"chargeId\"],where:{estateId,status:\"SUCCESSFUL\",chargeId:{in:charges.map(c=>c.id)}},_sum:{amountKobo:true},_count:{_all:true}});\n      const paid=new Map(payments.map(p=>[p.chargeId,p]));\n      let billed=BigInt(0),matched=BigInt(0),balance=BigInt(0),overdue=BigInt(0),review=BigInt(0);\n      const rows=charges.map(c=>{\n        const p=paid.get(c.id),amount=c.amountKobo,received=p?._sum.amountKobo??BigInt(0);\n        billed+=amount;\n        const settled=c.status===\"PAID\"&&received===amount&&p?._count._all===1;\n        const pending=(c.status===\"UNPAID\"||c.status===\"OVERDUE\")&&!p;\n        const late=c.status===\"OVERDUE\"||c.dueDate<now;\n        if(settled)matched+=amount;\n        else if(pending){balance+=amount;if(late)overdue+=amount}\n        else review+=amount;\n        return {id:c.id,unit:names.get(c.unitId)||\"Unknown unit\",label:c.label,due:day(c.dueDate),amount:String(amount),state:settled?\"Matched\":pending?late?\"Overdue\":\"Unpaid\":\"Review\"};\n      });\n      return {month,at:now.toISOString(),rows,billed:String(billed),matched:String(matched),balance:String(balance),overdue:String(overdue),review:String(review)};\n    });\n  }\n");
+add(api+'me.controller.ts','  @Get("management-report/:month")',`
+  @Get("finance/:month") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  finance100(@CurrentUser() u:AuthUser,@Param("month") month:string){return this.me.finance100(u,month)}
+`);
+add(dir+'admin/app/overview/layout.tsx','{children}</>','<a href="/finance" style={{display:"block",background:"#fff8f1",padding:"14px 4%",color:"#71331f",fontWeight:750}}>Estate finances →</a>');
+FIN100
+mkdir -p "$target/apps/admin/app/finance"
+cat > "$target/apps/admin/app/finance/page.tsx" <<'UI100'
+"use client";
+import {useEffect,useState} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+type Row={id:string;unit:string;label:string;due:string;amount:string;state:string};
+type Ledger={month:string;at:string;rows:Row[];billed:string;matched:string;balance:string;overdue:string;review:string};
+function money(k:string){
+ const digits=k.padStart(3,"0");
+ return "₦"+digits.slice(0,-2).replace(/\B(?=(\d{3})+(?!\d))/g,",")+"."+digits.slice(-2)
+}
+export default function Finance100(){
+ const [month,pick]=useState(""),[data,set]=useState<Ledger>(),[q,search]=useState(""),[status,filter]=useState("All"),[error,warn]=useState(""),[version,refresh]=useState(0),[limit,more]=useState(50);
+ useEffect(()=>pick(new Date(Date.now()+3600000).toISOString().slice(0,7)),[]);
+ useEffect(()=>{
+  if(!month)return;
+  if(!isLoggedIn()){location.replace("/login");return}
+  let active=true;const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),20000);
+  api<Ledger>("/me/finance/"+encodeURIComponent(month),{cache:"no-store",signal:ac.signal})
+  .then(r=>{if(active)set(r)}).catch(()=>{if(active)warn("Ledger unavailable. Check your admin access and refresh.")}).finally(()=>clearTimeout(timer));
+  return()=>{active=false;clearTimeout(timer);ac.abort()}
+ },[month,version]);
+ const d=data?.month===month?data:undefined;
+ const rows=d?.rows.filter(r=>(status==="All"||r.state===status)&&(r.unit+" "+r.label).toLowerCase().includes(q.trim().toLowerCase()))??[];
+ return <main className="fin100">
+ <style>{`.fin100{max-width:1050px;margin:auto;padding:clamp(14px,4vw,40px);background:#fffaf5;color:#452319;line-height:1.6}.fin100 :is(a,button,input,select){display:inline-block;max-width:100%;background:white;border:1px solid #d5ad97;padding:10px;border-radius:12px;margin:5px 5px 5px 0;color:#49281a}.fin100 button{background:#89371e;color:white}.fin100 button:active{background:white;color:#49281a}.fin100 h1{font-size:26px;font-weight:800}.fin100 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin:16px 0}.fin100 dl div,.fin100 article{background:white;border:1px solid #e6cbb9;border-radius:14px;padding:14px;overflow-wrap:anywhere}.fin100 dd{font-weight:800;font-size:20px}.fin100 article{margin:8px 0}.fin100 strong{color:#8c301c}`}</style>
+ <a href="/overview">← Overview</a><a href="/management-report">Management report</a><h1>Estate finances</h1>
+ <p>Current balances for naira charges due in the selected month, not cash received that month.</p>
+ <label>Due month <input type="month" min="2000-01" max="2099-12" value={month} onChange={e=>{set(undefined);warn("");more(50);pick(e.target.value)}}/></label>
+ <button disabled={!month} onClick={()=>{set(undefined);warn("");refresh(x=>x+1)}}>Refresh</button>
+ {error?<p role="alert">{error}</p>:!d?<p>{month?"Loading balances…":"Choose a month."}</p>:<>
+ <p>Checked {new Date(d.at).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})} WAT</p>
+ <dl>{[["Billed",d.billed],["Matched payments",d.matched],["Outstanding",d.balance],["Of which overdue",d.overdue],["Needs review",d.review]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{money(v)}</dd></div>)}</dl>
+ <p>Matched means one successful payment equals the paid charge. Partial or conflicting records are shown at full charge value under Review and excluded from matched and outstanding totals.</p>
+ <input aria-label="Search unit or charge" placeholder="Unit or charge" value={q} onChange={e=>{search(e.target.value);more(50)}}/>
+ <select aria-label="Payment status" value={status} onChange={e=>{filter(e.target.value);more(50)}}>{["All","Matched","Unpaid","Overdue","Review"].map(s=><option key={s}>{s}</option>)}</select>
+ <p>{rows.length} of {d.rows.length} charges · Totals cover the whole month.</p>
+ {rows.slice(0,limit).map(r=><article key={r.id}><b>{r.unit} · {r.label}</b><p>{money(r.amount)} · Due {r.due} · <strong>{r.state}</strong></p></article>)}
+ {rows.length>limit&&<button onClick={()=>more(limit+50)}>Show more</button>}</>}
+ </main>
+}
+UI100
