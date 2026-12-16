@@ -500,3 +500,950 @@ jtpchzI/rg//AjrIQQ5ykIMc5CAHOchBDnKQgxzkIAf52eSfne0JGQAoAAA=
 SPONSORS
 node "$sponsors/apply.cjs" "$target"
 rm -rf -- "$sponsors"
+
+# M90 Estate monitoring
+cat > "$target/apps/admin/app/overview/page.tsx" <<'ADMIN90'
+"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import Sidebar from "@/components/Sidebar";
+import { api, errorMessage } from "@/lib/api";
+import { isLoggedIn } from "@/lib/auth";
+
+type IconName = "users" | "shield" | "bell" | "door" | "leaf" | "arrow" | "refresh" | "chevron";
+const icons: Record<IconName, string> = {
+  users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm3-4a4 4 0 0 1 0 8",
+  shield: "M12 22S4 18 4 11V5l8-3 8 3v6c0 7-8 11-8 11zm-3-11 2 2 4-4",
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0",
+  door: "M3 21h18M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16m-4-9h.01",
+  leaf: "M20 4c-9 0-14 4-14 9a5 5 0 0 0 5 5c5 0 9-5 9-14zM4 20l8-8",
+  arrow: "M4 12h15m-6-6 6 6-6 6",
+  refresh: "M20 11a8 8 0 1 0-2 6m2-12v6h-6",
+  chevron: "m9 5 7 7-7 7"
+};
+function Icon({ name }: { name: IconName }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>;
+}
+
+interface GateVisit {
+  id: string;
+  visitorName: string;
+  approvalStatus: "PENDING" | "APPROVED" | "DENIED" | "NO_RESPONSE";
+  checkInAt: string;
+  enteredAt?: string | null;
+  checkOutAt?: string | null;
+}
+type Alarm90={id:string;type:string;status:string;createdAt:string;escalatedAt?:string};
+interface Overview {
+  inside: number;
+  openIncidents: number;
+  unresolvedAlarms: number;
+  recent: GateVisit[];
+}
+
+function visitStatus(r: GateVisit) {
+  if (r.checkOutAt) return { label: "Checked out", tone: "quiet" };
+  if (r.enteredAt) return { label: "Inside", tone: "green" };
+  const statuses = {
+    APPROVED: { label: "Approved", tone: "green" },
+    PENDING: { label: "Pending", tone: "amber" },
+    DENIED: { label: "Denied", tone: "red" },
+    NO_RESPONSE: { label: "No response", tone: "quiet" }
+  };
+  return statuses[r.approvalStatus] ?? { label: "Unknown", tone: "quiet" };
+}
+
+type Summary={paid:string;outstanding:string;units:number;linked:number;repairs:number};
+type Coverage={available:number;busy:number;now:number};
+function money(k:string){
+ const v=k.padStart(3,"0");
+ return "₦"+v.slice(0,-2).replace(/\B(?=(\d{3})+(?!\d))/g,",")+"."+v.slice(-2);
+}
+
+export default function OverviewPage() {
+  const router = useRouter();
+  const [data, setData] = useState<Overview | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [request, setRequest] = useState(0);
+  const [summary,S]=useState<Summary|null|undefined>();
+  const [sync90,sync]=useState("");
+  const [auto90,auto]=useState(true);
+  const [alarms90,alarmsSet]=useState<Alarm90[]|null>();
+  useEffect(()=>{
+   if(!auto90)return;
+   const refresh=()=>{if(!document.hidden)setRequest(n=>n+1)};
+   const id=setInterval(refresh,30000);document.addEventListener("visibilitychange",refresh);
+   return ()=>{clearInterval(id);document.removeEventListener("visibilitychange",refresh)}
+  },[auto90]);
+  const [coverage,C]=useState<Coverage|null|undefined>();
+  useEffect(()=>{
+    if(!isLoggedIn())return;
+    const ac=new AbortController(),signal=ac.signal;
+    const timeout=setTimeout(()=>{ac.abort();S(null);C(null)},20000);
+    const settled=()=>{if(++done===2)clearTimeout(timeout)};let done=0;
+    api<Summary>("/me/estate-summary",{signal}).then(x=>{if(!signal.aborted)S(x)}).catch(()=>{if(!signal.aborted)S(null)}).finally(settled);
+    api<Coverage>("/guard-position/availability",{signal}).then(x=>{if(!signal.aborted)C(x)}).catch(()=>{if(!signal.aborted)C(null)}).finally(settled);
+    return ()=>{clearTimeout(timeout);ac.abort()};
+  },[request]);
+  const fallback=summary===null?"Unavailable":"Loading…";
+
+  useEffect(() => {
+    if (!isLoggedIn()) { router.replace("/login"); return; }
+    const controller = new AbortController();
+    const options:RequestInit = { signal: controller.signal,cache:"no-store" };
+    const timeout=setTimeout(()=>{controller.abort();setLoading(false);setErr("Refresh timed out. Showing the last snapshot.");alarmsSet(null)},20000);
+
+    setLoading(true);
+    (async () => {
+      try {
+        const [inside, incidents, alarms, visits] = await Promise.all([
+          api<unknown[]>("/visits/inside-now", options),
+          api<{ total: number }>("/incidents?status=NEW", options),
+          api<Alarm90[]>("/alarms?status=active&limit=200", options).catch(()=>null),
+          api<{ data: GateVisit[] }>("/visits?pageSize=5", options)
+        ]);
+        if (!controller.signal.aborted){sync(new Date().toLocaleTimeString("en-GB",{timeZone:"Africa/Lagos"}));alarmsSet(alarms);setErr(null);setData({ inside: inside.length, openIncidents: incidents.total, unresolvedAlarms: alarms?.length??0, recent: visits.data });}
+      } catch (e) {
+        if (!controller.signal.aborted){setErr(errorMessage(e));if(/^(401|403):/.test(String((e as Error).message))){setData(null);alarmsSet(null);router.replace("/login")}}
+      } finally {clearTimeout(timeout);
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => {clearTimeout(timeout);controller.abort()};
+  }, [router, request]);
+
+
+  const stats: { icon: IconName; label: string; value?: number; caption: string; tone: string }[] = [
+    { icon: "users", label: "Guests inside", value: data?.inside, caption: "Currently on estate grounds", tone: "green" },
+    { icon: "shield", label: "New incidents", value: data?.openIncidents, caption: "Awaiting initial review", tone: "amber" },
+    { icon: "bell", label: "Active alarms", value: alarms90?.length, caption: alarms90===null?"Alarm feed unavailable":alarms90?.length===200?"Latest 200 only":"Awaiting resolution", tone: data?.unresolvedAlarms ? "red" : "green" }
+  ];
+
+  return (
+    <div className="estate-shell">
+      <Sidebar />
+      <main className="estate-main">
+        <header className="estate-header">
+          <div><p className="estate-kicker">Management console</p><h1>Estate overview</h1></div>
+          <div className="estate-utility">
+            <span className="estate-data-status" role="status"><i data-tone={err ? "red" : loading ? "amber" : "green"} />
+              {err ? (data ? "Last update failed" : "Data unavailable") : loading ? "Updating…" : "Data loaded"}
+            </span>
+            <button className="estate-button" type="button" disabled={loading} onClick={() => setRequest((n) => n + 1)}>
+              <Icon name="refresh" /> Refresh
+            </button>
+          </div>
+        </header>
+
+        <section className="watch90">
+         <div><p className="estate-kicker">Estate monitor</p><strong>{sync90?"Last update "+sync90+" WAT":"Waiting for data"}</strong><p>{auto90?"Checks every 30 seconds while visible":"Automatic updates paused"}</p></div>
+         <button className="estate-button" onClick={()=>{if(!auto90)setRequest(n=>n+1);auto(!auto90)}}>{auto90?"Pause":"Resume"}</button>
+         <Link href="/incident-map" className="go90">Open estate map →</Link>
+        </section>
+        {alarms90===null&&<p role="alert" className="estate-error">Alarm feed unavailable. Check again before relying on this view.</p>}
+        {!!alarms90?.length&&<section className="alarm90" aria-live="polite"><h2>{err?"Last known alarms":"Active alarms"} · {alarms90.length}{alarms90.length===200?"+":""}</h2>
+         {alarms90.map(a=><div key={a.id}><b>{a.type.replaceAll("_"," ")}</b> · {a.status.replaceAll("_"," ")} {a.escalatedAt?" · Escalated":""} · {new Date(a.createdAt).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})} WAT</div>)}
+         <Link href="/emergency-services">Emergency contacts →</Link></section>}
+        <section className="estate-hero" aria-labelledby="estate-welcome">
+          <svg className="estate-hero-photo" aria-hidden="true" viewBox="0 0 1000 320" preserveAspectRatio="xMaxYMid slice">
+            <defs>
+              <linearGradient id="sky"><stop stopColor="#452117"/><stop offset="1" stopColor="#c85f39"/></linearGradient>
+              <pattern id="brick" width="44" height="20" patternUnits="userSpaceOnUse"><rect width="44" height="20" fill="#a34529"/><path stroke="#d58059" fill="none" d="M0 0H44M0 10H44M22 0V10M0 10V20"/></pattern>
+              <pattern id="slats" width="11" height="12" patternUnits="userSpaceOnUse"><rect width="11" height="12" fill="#422119"/><rect width="3" height="12" fill="#83503b"/></pattern>
+            </defs>
+            <path fill="url(#sky)" d="M0 0H1000V320H0Z"/><circle cx="830" cy="97" r="68" fill="#ffdfad"/>
+            <path fill="#803a28" d="M360 216L560 115L650 161L758 90L913 166L1000 94V320H360Z"/>
+            {[460,665,870].map(x=><g key={x} transform={"translate("+x+" 0)"}>
+              <path fill="#fff0df" d="M0 230V137L72 81L144 137V230Z"/><path d="M-8 139L72 76L152 139" fill="none" stroke="#44231b" strokeWidth="10"/>
+              <path fill="#e6a17b" d="M144 137H200L131 81H72Z"/><rect x="144" y="137" width="56" height="93" fill="#c76a46"/>
+              {[22,85].map(w=><g key={w}><rect x={w} y="144" width="38" height="50" fill="#4a291e"/><path stroke="#f9d7ab" d={"M"+(w+19)+" 144v50m-19 -25h38"}/></g>)}
+            </g>)}
+            <path fill="url(#brick)" d="M280 212H1000V296H280Z"/><path stroke="#ffe9ce" strokeWidth="7" d="M280 212H1000"/>
+            <rect x="604" y="177" width="238" height="119" fill="url(#slats)"/>
+            {[580,842].map(x=><g key={x}><rect x={x} y="158" width="28" height="138" fill="#fff1e2"/><rect x={x-5} y="151" width="38" height="9" fill="#492317"/><circle cx={x+14} cy="140" r="11" fill="#ffdfa3"/></g>)}
+            <path fill="#401f17" d="M0 296H1000V320H0Z"/><path fill="#b36a47" d="M610 296H840L900 320H550Z"/>
+          </svg>
+          <div className="estate-hero-copy">
+            <p className="estate-hero-tag"><Icon name="shield" /> Estate operations</p>
+            <h2 id="estate-welcome">Your estate, in view.</h2>
+            <p>Monitor visitors and emergency activity from one place.</p>
+            <Link href="/visitors" className="estate-hero-action">Open visitor log <Icon name="arrow" /></Link>
+          </div>
+        </section>
+
+        {err && <p className="estate-error" role="alert">{err}{data && " The dashboard is showing the last successful update."}</p>}
+        <section className="estate-stats" aria-label="Estate activity summary" aria-busy={loading}>
+          {stats.map((stat) => (
+            <article className="estate-stat" key={stat.label}>
+              <div className="estate-stat-heading"><span className="estate-icon" data-tone={stat.tone}><Icon name={stat.icon} /></span><h2>{stat.label}</h2></div>
+              <strong className={stat.tone === "red" ? "estate-value-danger" : undefined}>{stat.value ?? "—"}</strong>
+              <p>{stat.caption}</p>
+            </article>
+          ))}
+        </section>
+
+        <div className="estate-detail-grid">
+          <section className="estate-panel estate-activity" aria-labelledby="gate-activity" aria-busy={loading}>
+            <header className="estate-panel-header">
+              <div><p className="estate-kicker"><Icon name="door" /> Access management</p><h2 id="gate-activity">Recent gate activity</h2></div>
+              <Link href="/visitors" className="estate-link">View log <Icon name="arrow" /></Link>
+            </header>
+            {!data?.recent.length ? (
+              <p className="estate-empty">{loading ? "Loading gate activity…" : err ? "Unable to load gate activity." : "No visitors have been logged yet."}</p>
+            ) : (
+              <div className="estate-table-scroll"><table className="estate-table">
+                <thead><tr><th scope="col">Visitor</th><th scope="col">Status</th><th scope="col">Logged at</th></tr></thead>
+                <tbody>{data.recent.map((r) => {
+                  const status = visitStatus(r);
+                  const loggedAt = r.checkInAt && new Date(r.checkInAt);
+                  return <tr key={r.id}>
+                    <td>{r.visitorName}</td>
+                    <td><span className="estate-badge" data-tone={status.tone}>{status.label}</span></td>
+                    <td>{loggedAt && Number.isFinite(loggedAt.getTime()) ? <time dateTime={r.checkInAt} title={loggedAt.toLocaleString()}>{loggedAt.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time> : "—"}</td>
+                  </tr>;
+                })}</tbody>
+              </table></div>
+            )}
+          </section>
+
+          <section className="estate-panel nx-ops" aria-label="Estate operations">
+            <h2>Estate operations</h2>
+            <div><h3>Dues · all time</h3><strong>{summary?money(summary.paid):fallback}</strong>
+            <p>{summary?"Paid · "+money(summary.outstanding)+" outstanding":"Recorded estate charges"}</p></div>
+            <div><h3>Guard availability</h3><strong>{coverage?coverage.available+" available":coverage===null?"Unavailable":"Loading…"}</strong>
+            <p>{coverage?coverage.busy+" busy · check-ins under 5 min old at "+new Date(coverage.now).toLocaleTimeString():"Recent check-ins only"}</p></div>
+            <div><h3>Registered occupancy</h3><strong>{summary?summary.linked+" of "+summary.units+" units":fallback}</strong>
+            <p>Units linked to active resident or household accounts</p></div>
+            <div><h3>Maintenance</h3><strong>{summary?summary.repairs+" open":fallback}</strong><Link className="estate-link" href="/service-requests">Review requests <Icon name="arrow"/></Link></div>
+          </section>
+        </div>
+        <footer className="estate-footer">Oikus Nexus <span>Estate management</span></footer>
+      </main>
+    </div>
+  );
+}
+ADMIN90
+cat > "$target/apps/admin/app/incident-map/page.tsx" <<'ADMIN90'
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { usePositions, type Position } from "./usePositions";
+import EstateAlert from "./EstateAlert";
+import IncidentActions from "./IncidentActions";
+import Contacts from "./Contacts";
+import Response from "./Response";
+import Replay from "./Replay";
+import World from "./World";
+import Sidebar from "@/components/Sidebar";
+import { api, errorMessage } from "@/lib/api";
+import IncidentDigest from "./IncidentDigest";
+import { isLoggedIn } from "@/lib/auth";
+
+type Point = [number, number];
+type Location = { lat?: number; lng?: number; accuracyM?: number; label?: string; source?: "device" | "manual" };
+type Report = { id: string; category: string; status: string; location: Location | null; createdAt: string };
+type Detail = Report & { description: string; timeline: { time: string; label: string }[]; timelineIncomplete: boolean };
+type Feature = { id: string; kind: "building" | "road" | "gate" | "facility"; label: string; heightM?: number;
+  geometry: { type: "Point"; coordinates: Point } | { type: "LineString"; coordinates: Point[] } | { type: "Polygon"; coordinates: [Point[]] } };
+type Plan = { features: Feature[]; bounds: [number, number, number, number] };
+type Data = { plan: { plan: Plan; updatedAt: string } | null; data: Report[]; hasMore: boolean };
+type Marker = { point: Point; method: "coordinates" | "landmark" };
+
+const category = (s: string) => s.toLowerCase().replace(/_/g, " ").replace(/^./, (ch) => ch.toUpperCase());
+const label = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
+
+function locate(row: Report, plan: Plan): Marker | null {
+  const loc = row.location;
+  if (!loc) return null;
+  if (typeof loc.lat === "number" && typeof loc.lng === "number") {
+    const [west, south, east, north] = plan.bounds;
+    const padLat = Math.max((north - south) * 0.12, 0.0005);
+    const padLng = Math.max((east - west) * 0.12, 0.0005);
+    return loc.lng >= west - padLng && loc.lng <= east + padLng && loc.lat >= south - padLat && loc.lat <= north + padLat
+      ? { point: [loc.lng, loc.lat], method: "coordinates" } : null;
+  }
+  if (loc.label) {
+    const matches = plan.features.filter((f) => label(f.label) === label(loc.label!));
+    if (matches.length === 1) {
+      const geometry = matches[0].geometry;
+      if (geometry.type === "Point") return { point: geometry.coordinates, method: "landmark" };
+      if (geometry.type === "Polygon") {
+        // Use the middle of an interior scanline rather than imply a GPS fix at a building.
+        const ring = geometry.coordinates[0];
+        const ys = ring.map((p) => p[1]);
+        const y = (Math.min(...ys) + Math.max(...ys)) / 2;
+        const crossings = ring.slice(1).flatMap((p, i) => {
+          const q = ring[i];
+          return (p[1] > y) !== (q[1] > y) ? [q[0] + (p[0] - q[0]) * (y - q[1]) / (p[1] - q[1])] : [];
+        }).sort((a, b) => a - b);
+        let best: [number, number] | undefined;
+        for (let i = 0; i + 1 < crossings.length; i += 2) {
+          const [lo, hi] = [crossings[i], crossings[i + 1]];
+          if (hi > lo && (!best || hi - lo > best[1] - best[0])) best = [lo, hi];
+        }
+        if (best) return { point: [(best[0] + best[1]) / 2, y], method: "landmark" };
+      }
+    }
+  }
+  return null;
+}
+
+function MapView({ plan, rows, selected, onSelect, positions }: { positions: Position[]; plan: Plan; rows: Report[]; selected?: string; onSelect: (id: string) => void }) {
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState<Point>([0, 0]);
+  const [tilted, setTilted] = useState(false);
+  const [rotation, setRotation] = useState(0);
+  const drag = useRef<{ id: number; x: number; y: number }>();
+  const [west, south, east, north] = plan.bounds;
+  const [lng, lat] = [(east + west) / 2, (north + south) / 2];
+  const factor = 111320 * Math.cos(lat * Math.PI / 180);
+  const height = Math.max(0, ...plan.features.map((f) => f.heightM ?? 0));
+  const widthM = Math.max(70, (east - west) * factor * 1.25);
+  const depthM = Math.max(70, (north - south) * 111320 * 1.25);
+  const maxGround = Math.hypot(widthM, depthM);
+  const scale = tilted ? Math.min(750 / maxGround, 400 / (maxGround * 0.62 + height * 1.6))
+    : Math.min(740 / widthM, 430 / depthM);
+  const angle = (tilted ? rotation : 0) / 180 * Math.PI;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const ground = ([lo, la]: Point): Point => {
+    const x = (lo - lng) * factor, y = (la - lat) * 111320;
+    return [x * c - y * s, x * s + y * c];
+  };
+  const project = (point: Point, elevation = 0): Point => {
+    const [x, y] = ground(point);
+    return [420 + x * scale, 245 - (y * (tilted ? 0.62 : 1) + (tilted ? elevation * 0.78 : 0)) * scale];
+  };
+  const points = (path: Point[], elevation = 0) => path.map((p) => project(p, elevation).join(",")).join(" ");
+  const featureDepth = (f: Feature) => {
+    const g = f.geometry;
+    return ground(g.type === "Point" ? g.coordinates : g.type === "LineString" ? g.coordinates[0] : g.coordinates[0][0])[1];
+  };
+  const markers = rows.flatMap((r) => { const mark = locate(r, plan); return mark ? [{ r, ...mark }] : []; });
+  const move = (dx: number, dy: number) => setOffset(([x, y]) => [
+    Math.max(-3360, Math.min(3360, x + dx)), Math.max(-1960, Math.min(1960, y + dy)),
+  ]);
+  const centerShift = [420 * (1 - zoom), 245 * (1 - zoom)];
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <button className="border rounded px-3 py-1" aria-label="Zoom in" onClick={() => setZoom((v) => Math.min(6, v * 1.35))}>+</button>
+        <button className="border rounded px-3 py-1" aria-label="Zoom out" onClick={() => setZoom((v) => Math.max(0.75, v / 1.35))}>−</button>
+        <button className="border rounded px-3 py-1" onClick={() => { setZoom(1); setOffset([0, 0]); }}>Reset view</button>
+        <button className="border rounded px-3 py-1" aria-pressed={tilted}
+          onClick={() => { setTilted((v) => !v); setOffset([0, 0]); setZoom(1); }}>3D preview</button>
+        {tilted && <button className="border rounded px-3 py-1" onClick={() => setRotation((v) => (v + 45) % 360)}>Rotate 45°</button>}
+      </div>
+      {tilted && <p className="text-sm">3D preview uses only supplied building heights. Incident pins show their ground locations.</p>}
+      <svg aria-label="Estate plan. Drag to pan or use the arrow keys. Reports are also listed below." role="group"
+        data-testid="estate-map" tabIndex={0} className="w-full border rounded bg-slate-50 touch-none select-none"
+        viewBox="0 0 840 490"
+        onKeyDown={(e) => {
+          const delta = ({ ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] } as Record<string, Point>)[e.key];
+          if (delta) { e.preventDefault(); move(...delta); }
+        }}
+        onPointerDown={(e) => {
+          if ((e.target as Element).closest("[data-marker]")) return;
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const prev = drag.current;
+          if (!prev || prev.id !== e.pointerId) return;
+          const ratio = 840 / Math.max(1, e.currentTarget.clientWidth);
+          move((e.clientX - prev.x) * ratio, (e.clientY - prev.y) * ratio);
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}>
+        <g transform={`translate(${offset[0] + centerShift[0]} ${offset[1] + centerShift[1]}) scale(${zoom})`}>
+          {[...plan.features].sort((a,b) => Number(b.kind === "road") - Number(a.kind === "road") ||
+            (tilted ? featureDepth(b) - featureDepth(a) : 0)).map((feature) => {
+            const g = feature.geometry;
+            const title = <title>{feature.label} ({feature.kind})</title>;
+            if (g.type === "LineString") return <polyline key={feature.id} points={points(g.coordinates)} stroke="#a0aec0" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" fill="none">{title}</polyline>;
+            if (g.type === "Polygon") {
+              const ring = g.coordinates[0];
+              const h = tilted ? feature.heightM ?? 0 : 0;
+              const [x, y] = project(ring[0], h);
+              return <g key={feature.id}>
+                {h > 0 && ring.slice(1).map((p, i) => ({
+                  p, q: ring[i], i, depth: (ground(p)[1] + ground(ring[i])[1]) / 2,
+                })).sort((a, b) => b.depth - a.depth).map(({p, q, i}) =>
+                  <polygon key={i} points={[project(p), project(q), project(q, h), project(p, h)].map((item) => item.join(",")).join(" ")}
+                    stroke="#64748b" fill={i % 2 === 0 ? "#9baec1" : "#b2c1cf"} />)}
+                <polygon points={points(ring, h)} stroke={feature.kind === "building" ? "#64748b" : "#428467"}
+                  fill={feature.kind === "building" ? "#d9e3ec" : "#d5eddd"}>{title}</polygon>
+                <text x={x + 5} y={y - 5} fill="#334155" fontSize="11">{feature.label}</text>
+              </g>;
+            }
+            const [x, y] = project(g.coordinates);
+            return <g key={feature.id}>
+              <circle cx={x} cy={y} r="5" fill={feature.kind === "gate" ? "#256b55" : "#516b84"}>{title}</circle>
+              <text x={x + 8} y={y + 4} fill="#334155" fontSize="11">{feature.label}</text>
+            </g>;
+          })}
+          {positions.map(p=>{
+            if(p.lng<west||p.lng>east||p.lat<south||p.lat>north)return null;
+            const [x,y]=project([p.lng,p.lat]);
+            return <g key={p.id} pointerEvents="none">
+              <rect x={x-6} y={y-6} width={12} height={12} fill={p.available?"#007969":"#64748b"} stroke="white" strokeWidth={2}/>
+              <text x={x+9} y={y-8} fontSize="12" fill="#11364b">{p.name}</text>
+            </g>;
+          })}
+          {markers.map(({ r, point, method }) => {
+            const [x, y] = project(point);
+            const accuracy = r.location?.accuracyM;
+            return <g key={r.id} data-marker="true" role="button" tabIndex={0} aria-label={"Open " + category(r.category)}
+              onClick={() => onSelect(r.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(r.id); } }}
+              className="cursor-pointer">
+              {method === "coordinates" && typeof accuracy === "number" && accuracy > 0 &&
+                <ellipse cx={x} cy={y} rx={accuracy * scale} ry={accuracy * scale * (tilted ? 0.62 : 1)}
+                  pointerEvents="none" fill="#dc26261a" stroke="#b91c1c" strokeDasharray="4 4" />}
+              <circle cx={x} cy={y} r={selected === r.id ? 9 : 6} fill={method === "landmark" ? "#985914" : "#b91c1c"} stroke="#fff" strokeWidth="2" />
+              <title>{category(r.category)}{method === "landmark" ? " · Landmark match only" : ""}</title>
+            </g>;
+          })}
+        </g>
+        {!tilted && <text x="805" y="30" fill="#334155" fontWeight="bold">↑ N</text>}
+      </svg>
+    </div>
+  );
+}
+
+export default function IncidentMapPage() {
+  const [world,setWorld]=useState(false);
+  const [reports90,reports]=useState(true),[guards90,guards]=useState(true);
+  const router = useRouter();
+  const {positions,status,clock}=usePositions();
+  const [data, setData] = useState<Data | null>(null);
+  const [selected, setSelected] = useState<string>();
+  const [detail, setDetail] = useState<Detail>();
+  const [detailError, setDetailError] = useState("");
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [note, setNote] = useState("");
+
+  const [lastSync,setLastSync]=useState("");
+  const [arrival,notify]=useState("");
+  const [locked,lock]=useState(false);
+  useEffect(()=>{
+    if(!isLoggedIn()){router.push("/login");return}
+    let active=true,running=false,previous:Data|undefined;
+    let controller=new AbortController();
+    setData(null);setLastSync("");notify("");setError("");
+    async function load(){
+      if(!active||running||document.hidden)return;
+      running=true;controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),15000);
+      try{
+        const value=await api<Data>("/incident-map?page="+page,{signal:controller.signal,cache:"no-store"});
+        if(!active)return;
+        if(previous){
+          const ids=new Set(previous.data.map(r=>r.id));
+          const added=value.data.filter(r=>!ids.has(r.id));
+          if(added.length)notify(added.length+" newly listed on this page · "+category(added[0].category));
+          if(previous.plan?.updatedAt===value.plan?.updatedAt)value.plan=previous.plan;
+        }
+        previous=value;setData(value);setLastSync(new Date().toLocaleTimeString());setError("");
+      }catch(e){
+        if(!active)return;
+        if(/^(401|403):/.test((e as Error).message)){
+          active=false;lock(true);setSelected(undefined);setDetail(undefined);setData(null);router.replace("/login");return;
+        }
+        setError("Incident refresh failed. "+(previous?"Showing the last successful snapshot. ":"")+errorMessage(e));
+      }finally{clearTimeout(timeout);running=false}
+    }
+    void load();
+    const timer=setInterval(load,30000);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{active=false;controller.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
+  },[page,revision,router]);
+  useEffect(() => {
+    let active = true;
+    setDetail(undefined); setDetailError("");
+    if (selected) api<Detail>("/incident-map/" + selected)
+      .then((row) => { if (active) setDetail(row); }).catch((e) => { if (active) setDetailError(errorMessage(e)); });
+    return () => { active = false; };
+  }, [selected,revision]);
+
+  async function importPlan(file?: File) {
+    if (!file) return;
+    setError(""); setNote("");
+    if (file.size > 90000) { setError("Use a GeoJSON file under 90 KB."); return; }
+    if (data?.plan && !window.confirm("Replace this estate’s current map plan?")) return;
+    setUploading(true);
+    try {
+      const json = JSON.parse(await file.text());
+      const saved = await api<{ featureCount: number }>("/incident-map/plan", { method: "PUT", body: JSON.stringify(json) });
+      setNote("Saved " + saved.featureCount + " estate features.");
+      setRevision((v) => v + 1);
+    } catch (e) { setError(e instanceof SyntaxError ? "This file is not valid JSON." : errorMessage(e)); }
+    finally { setUploading(false); }
+  }
+
+  if(locked)return <p>Sign in again to view this estate.</p>;
+  const plan = data?.plan?.plan;
+  const rows = data?.data ?? [];
+  const current=rows.find(row=>row.id===selected);
+  const loc=current?.location;
+  const marker=current&&plan?locate(current,plan):null;
+  const target:Point|undefined=typeof loc?.lng==="number"&&typeof loc.lat==="number"&&Math.abs(loc.lng)<=180&&Math.abs(loc.lat)<=90?[loc.lng,loc.lat]:marker?.point;
+  const plotted = plan ? rows.filter((r) => locate(r, plan)).length : 0;
+  return (
+    <div className="flex">
+      <Sidebar />
+      <main className="map90 flex-1 min-w-0 p-6 space-y-4">
+        <h1 className="text-3xl font-bold text-navy">Estate monitor</h1>
+        <div className="watch90"><div><b>{data?rows.length:"—"}</b><p>Reports on page</p></div><div><b>{data?plotted:"—"}</b><p>Located</p></div><div><b>{data?rows.length-plotted:"—"}</b><p>Unmapped</p></div><div><b>{status.startsWith("Last")?positions.filter(p=>p.available).length:"—"}</b><p>Available guards</p></div></div>
+        <p className="text-sm">Incident list · checks every 30 seconds while visible · {lastSync?"Last updated "+lastSync:"Waiting for data"}</p>
+        {arrival&&<div role="status" className="rounded bg-amber p-3">{arrival} <button className="underline" onClick={()=>notify("")}>Dismiss</button></div>}
+
+        <p>Open incidents in your estate. Device estimates and landmark matches can be imprecise.</p>
+        <div className="flex flex-wrap gap-3 items-center">
+          <label className="border rounded px-3 py-2">
+            Import verified GeoJSON plan
+            <input type="file" accept=".geojson,.json,application/geo+json,application/json" disabled={uploading || !data} className="block"
+              onChange={(e) => { void importPlan(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          <button className="border rounded px-3 py-2" disabled={uploading} onClick={() => setRevision((v) => v + 1)}>Refresh</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {note && <p role="status">{note}</p>}
+        {!data && !error && <p>Loading estate map…</p>}
+        {data && !plan && <p className="border rounded p-4">Import your estate’s verified plan to plot reports. You can still review them below.</p>}
+        <section className="border rounded p-4 space-y-2">
+          <h2 className="font-bold">Guard check-ins ({positions.length})</h2>
+          <p>{status}</p>
+          {positions.map(p=><div key={p.id}>
+            <strong>{p.name}</strong> · {p.available?"Available":"Busy"} · {Math.max(0,Math.floor((clock-p.capturedAt)/1000))}s ago · ±{Math.ceil(p.accuracy)} m
+            {(!plan || p.lng<plan.bounds[0] || p.lng>plan.bounds[2] || p.lat<plan.bounds[1] || p.lat>plan.bounds[3]) && " · Not plotted"}
+          </div>)}
+        </section>
+        {plan && <button className="bg-navy rounded px-4 py-2 text-white" onClick={()=>setWorld(v=>!v)}>{world?"Standard map":"Explore estate in 3D"}</button>}
+        {plan&&<div className="layers90"><strong>Map layers</strong><label><input type="checkbox" checked={reports90} onChange={e=>reports(e.target.checked)}/> Reports</label><label><input type="checkbox" checked={guards90} onChange={e=>guards(e.target.checked)}/> Guard check-ins</label></div>}
+        {plan && world && <World plan={plan} open={setSelected} pins={[
+          ...(reports90?rows:[]).flatMap(r=>{const m=locate(r,plan);return m?[{point:m.point,incident:r.id,caption:category(r.category)+" · "+(m.method==="landmark"?"Landmark estimate":r.location?.accuracyM!=null?"±"+r.location.accuracyM+" m":"Accuracy unknown")}]:[]}),
+          ...(guards90?positions:[]).filter(p=>p.lng>=plan.bounds[0]&&p.lng<=plan.bounds[2]&&p.lat>=plan.bounds[1]&&p.lat<=plan.bounds[3]).map(p=>({point:[p.lng,p.lat] as Point,caption:p.name+" · "+(p.available?"Available":"Busy")+" · ±"+Math.ceil(p.accuracy)+" m"}))
+        ]}/>}
+        {plan && !world && <MapView positions={guards90?positions:[]} key={data?.plan?.updatedAt} plan={plan} rows={reports90?rows:[]} selected={selected} onSelect={setSelected} />}
+        {selected && <section aria-label="Incident details" className="border rounded bg-white p-4 space-y-2">
+          <button className="underline" onClick={() => setSelected(undefined)}>Close details</button>
+          {detailError && <p role="alert">{detailError}</p>}
+          {!detail && !detailError && <p>Loading report…</p>}
+          {detail && detail.id===selected && <>
+            <h2 className="font-bold">{category(detail.category)} · {category(detail.status)}</h2>
+            <p className="whitespace-pre-wrap break-words">{detail.description}</p>
+            <p>{detail.location?.label ?? "No landmark provided"}</p>
+            <p>{detail.location?.source === "device" ? "Reporter shared a device location" : "Reported location"}
+              {typeof detail.location?.lat === "number" ? ` · ${detail.location.lat.toFixed(6)}, ${detail.location.lng?.toFixed(6)}` : ""}
+              {typeof detail.location?.accuracyM === "number" ? ` · Device estimate ±${detail.location.accuracyM.toFixed(0)} m` : " · Accuracy unavailable"}</p>
+            <IncidentActions key={detail.id} id={detail.id} status={detail.status} current={error?undefined:current?.status} refresh={()=>setRevision(v=>v+1)}/>
+            <EstateAlert key={detail.id} id={detail.id} status={detail.status} active={!error&&!detail.timelineIncomplete&&current?.status===detail.status} shared={detail.timeline.some(event=>event.label==="Shared as an estate alert")} refresh={()=>setRevision(v=>v+1)}/>
+            <Contacts key={detail.id} />
+            <Response point={target} positions={positions} now={clock} accuracy={loc?.accuracyM} landmark={marker?.method==="landmark"} stale={!current||!!error}/>
+            <Replay key={detail.id} events={detail.timeline}/>
+            {detail.timelineIncomplete && <p>Additional events exist beyond this preview.</p>}
+          </>}
+        </section>}
+        <IncidentDigest />
+        {data && <section className="space-y-2" aria-label="Open incident list">
+          <h2 className="text-xl font-semibold">Open incidents</h2>
+          <p>{rows.length} on this page · {plotted} on the map · {rows.length - plotted} not plotted</p>
+          {rows.length === 0 && <p>No open incidents on this page.</p>}
+          <ul className="divide-y bg-white border rounded">
+            {rows.map((r) => {
+              const pin = plan && locate(r, plan);
+              const position = pin?.method === "landmark" ? "Landmark match" : pin ? "On map" : r.location?.lat !== undefined && plan ? "Outside map area" : "Not plotted";
+              return <li key={r.id}><button className="w-full text-left px-3 py-2 hover:bg-slate-50" onClick={() => setSelected(r.id)}>
+                <strong>{category(r.category)}</strong> · {category(r.status)} · {r.location?.label ?? position}
+                {r.location?.label && " · " + position}
+                <span className="block text-sm">{new Date(r.createdAt).toLocaleString()}</span>
+              </button></li>;
+            })}
+          </ul>
+          <div className="flex gap-4 items-center">
+            <button disabled={page === 1} onClick={() => { setSelected(undefined); setPage((n) => n - 1); }}>Previous</button>
+            <span>Page {page}</span>
+            <button disabled={!data.hasMore} onClick={() => { setSelected(undefined); setPage((n) => n + 1); }}>Next</button>
+          </div>
+        </section>}
+      </main>
+    </div>
+  );
+}
+ADMIN90
+cat > "$target/apps/admin/app/incident-map/viewer.js" <<'ADMIN90'
+import * as T from 'three';
+import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
+export function mount(root,plan,onIncident){
+ const [w,s,e,n]=plan.bounds, mid=(s+n)/2, mx=111320*Math.cos(mid*Math.PI/180);
+ const point=([x,y])=>[(x-(w+e)/2)*mx,(mid-y)*111320];
+ const size=Math.max(80,(e-w)*mx,(n-s)*111320);
+ const scene=new T.Scene(),camera=new T.PerspectiveCamera(46,1,.15,size*10);
+ const renderer=new T.WebGLRenderer({antialias:true});
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+ root.innerHTML=`<div class="nxbar"><button data-op="home">Overview</button><button data-op="top">Overhead</button><button data-op="fit">Expand</button><button data-op="turn">Rotate 45°</button><button data-op="walk">Street view</button><select aria-label="Find a building"><option value="">Find a building</option></select><button data-op="decor">Scenery off</button><select class="focus90" aria-label="Focus on report or guard"><option value="">Find a marker</option></select></div><div class="nxstage"><div class="nxhint"></div><div class="nxmove" hidden><button data-op="left">↶</button><button data-op="forward">Forward</button><button data-op="back">Back</button><button data-op="right">↷</button></div></div><div class="nxinfo" role="status"></div><div class="nxfoot">Illustrative façades, trees, lights and vehicles. Heights come from the plan. Red: reports · Blue: guard check-ins.</div>`;
+ const $=q=>root.querySelector(q),stage=$('.nxstage'),info=$('.nxinfo'),sel=$('select'),canvas=renderer.domElement;
+ stage.prepend(canvas);canvas.tabIndex=0;
+ const orbit=new OrbitControls(camera,canvas);orbit.maxPolarAngle=1.53;orbit.minDistance=5;orbit.maxDistance=size*2.8;
+ scene.background=new T.Color(0xcfe5ec);scene.fog=new T.Fog(0xcfe5ec,size*1.2,size*3);
+ scene.add(new T.HemisphereLight(0xffffff,0xadbdba,1.9));
+ const sun=new T.DirectionalLight(0xfff3d6,2.1);sun.position.set(-200,350,160);scene.add(sun);
+ const decor=new T.Group(),pins=new T.Group();scene.add(decor,pins);decor.visible=false;
+ const mat=color=>new T.MeshStandardMaterial({color,roughness:.86});
+ const boxGeo=new T.BoxGeometry(), sphere=new T.IcosahedronGeometry(1,0);
+ const materials=new Map();
+ function mesh(geo,color,x,y,z,group=scene){
+   if(!materials.has(color))materials.set(color,mat(color));
+   const m=new T.Mesh(geo,materials.get(color));m.position.set(x,y,z);group.add(m);return m;
+ }
+ function box(x,y,z,a,b,c,color,group,angle=0){
+   const m=mesh(boxGeo,color,x,y,z,group);m.scale.set(a,b,c);m.rotation.y=angle;return m;
+ }
+ box(0,-.45,0,size*5,.8,size*5,0xb2cba7);
+ const buildings=[],paths=[],targets=[],outlines=[];
+ const outline=new T.LineBasicMaterial({color:0x546779});
+ const homeCenter=new T.Vector3();
+ let markers90=[];let selected=null,walking=false,yaw=0,down=null;
+ const facade=document.createElement('canvas');facade.width=128;facade.height=128;
+ const ctx=facade.getContext('2d');ctx.fillStyle='#eee4cf';ctx.fillRect(0,0,128,128);
+ ctx.fillStyle='#c2bbaa';ctx.fillRect(0,114,128,14);ctx.fillStyle='#304f61';ctx.fillRect(22,22,84,70);
+ ctx.fillStyle='#7092a1';ctx.fillRect(26,26,76,37);ctx.fillStyle='#e9e4d7';ctx.fillRect(62,22,4,70);
+ const tex=new T.CanvasTexture(facade);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(.30,.31);tex.colorSpace=T.SRGBColorSpace;
+ const wall=new T.MeshStandardMaterial({map:tex}),roof=mat(0xf8f5ec),highlight=mat(0xffa540);
+ for(const f of plan.features){
+   const g=f.geometry;
+   if(g.type==='LineString'){
+     const path=g.coordinates.map(point);
+     for(let i=1;i<path.length;i++){
+       const [x,z]=path[i-1],[u,v]=path[i],dx=u-x,dz=v-z,len=Math.hypot(dx,dz);
+       if(len<.1)continue;
+       const angle=-Math.atan2(dz,dx),a=(x+u)/2,b=(z+v)/2;
+       paths.push({x:a,z:b,angle,len,label:f.label});
+       box(a,.01,b,len+1,.1,7,0xd9d7ca,scene,angle);
+       box(a,.09,b,len+1,.1,5.6,0x65727a,scene,angle);
+       if(len>12&&paths.length<160){
+         const px=a-dz/len*4.8,pz=b+dx/len*4.8;
+         if(i%2){
+           box(px,1.5,pz,.37,3,.37,0x795941,decor);
+           mesh(sphere,paths.length%3?0x418465:0x689650,px,4,pz,decor).scale.set(2.3,3,2.3);
+         }else{
+           box(px,2.6,pz,.14,5.2,.14,0x344858,decor);
+           box(px,5.25,pz,1,.25,.45,0xfff6ce,decor,angle);
+         }
+         if(paths.length%4===0){
+           const ax=a+dz/len*1.45,az=b-dx/len*1.45;
+           box(ax,.64,az,4,.95,1.7,paths.length%8?0xcc633d:0xf7f9fd,decor,angle);
+           box(ax,1.29,az,2.35,.62,1.5,0x344556,decor,angle);
+         }
+       }
+     }
+   }else if(g.type==='Polygon'){
+     const ps=g.coordinates[0].map(point);
+     const shape=new T.Shape(ps.map(([x,z])=>new T.Vector2(x,-z)));
+     const h=f.heightM||.25;
+     const geo=new T.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false});
+     geo.rotateX(-Math.PI/2);geo.computeBoundingBox();
+     const body=new T.Mesh(geo,[roof,wall]);scene.add(body);
+     const edges=new T.LineSegments(new T.EdgesGeometry(geo,25),outline);scene.add(edges);outlines.push(edges);
+     const center=geo.boundingBox.getCenter(new T.Vector3()),span=geo.boundingBox.getSize(new T.Vector3()).length();
+     const item={body,center,span,f,h};buildings.push(item);targets.push(body);body.userData.item=item;
+     sel.add(new Option(f.label,String(buildings.length-1)));
+   }else{
+     const [x,z]=point(g.coordinates);const body=box(x,1.6,z,3,3.2,3,0x116957);
+     body.userData.item={body,center:body.position.clone(),span:15,f,h:3};targets.push(body);
+   }
+ }
+ function draw(){renderer.render(scene,camera)}
+ function mode(walk){
+   walking=walk;orbit.enabled=!walk;$('.nxmove').hidden=!walk;
+   $('.nxhint').textContent=walk?'Drag to look · Arrow keys to move · Virtual walk, no route guidance':'Drag to orbit · Scroll to zoom · Right-drag to pan';
+ }
+ function look(){camera.lookAt(camera.position.x+Math.cos(yaw),camera.position.y+.08,camera.position.z+Math.sin(yaw));draw()}
+ function clear(){if(selected&&Array.isArray(selected.body.material))selected.body.material=[roof,wall];selected=null;sel.value=''}
+ function overview(){
+   mode(false);clear();orbit.target.copy(homeCenter);camera.position.set(size*.12,size*.66,size*.8);orbit.update();
+   info.textContent=buildings.length+' mapped outlines · Select a building or a marker to inspect it.';draw();
+ }
+ function inspect(item){
+   mode(false);clear();selected=item;
+   if(Array.isArray(item.body.material)){item.body.material=[highlight,wall];sel.value=String(buildings.indexOf(item))}
+   const r=Math.max(item.span,28);
+   orbit.target.copy(item.center);camera.position.copy(item.center).add(new T.Vector3(.48*r,.88*r,1.15*r));orbit.update();
+   info.textContent=item.f.label+' · '+item.f.kind+(item.f.heightM?' · '+item.h+' m':' · Height unavailable');draw();
+ }
+ function action(op){
+   if(op==='fit'){const wide=root.classList.toggle('wide90');$('.nxbar [data-op=fit]').textContent=wide?'Collapse':'Expand';return}
+   if(op==='top'){mode(false);clear();orbit.target.copy(homeCenter);camera.position.set(0,size*Math.min(2.7,1.4/Math.min(1,camera.aspect)),size*.001);orbit.update();info.textContent="Overhead · North up";return draw()}
+   if(op==='home')return overview();
+   if(op==='decor'){decor.visible=!decor.visible;$('.nxbar [data-op=decor]').textContent='Scenery '+(decor.visible?'on':'off');return draw()}
+   if(op==='walk'){
+     if(!paths.length){info.textContent='No road is mapped here.';return}
+     const target=selected?.center||orbit.target;
+     const dist=p=>Math.hypot(p.x-target.x,p.z-target.z);
+     const road=[...paths].sort((a,b)=>dist(a)-dist(b))[0];
+     mode(true);camera.position.set(road.x,1.85,road.z);yaw=-road.angle;
+     info.textContent='Virtual street view · '+road.label;return look();
+   }
+   if(walking){
+     if(op==='turn'||op==='left'||op==='right')yaw+=op==='left'?-.32:op==='turn'?Math.PI/4:.32;
+     else if(op==='forward'||op==='back'){
+       const step=op==='forward'?3:-3;
+       camera.position.x+=step*Math.cos(yaw);camera.position.z+=step*Math.sin(yaw);
+       camera.position.x=T.MathUtils.clamp(camera.position.x,-size,size);
+       camera.position.z=T.MathUtils.clamp(camera.position.z,-size,size);
+     }
+     look();
+   }else if(op==='turn'){
+     camera.position.sub(orbit.target).applyAxisAngle(new T.Vector3(0,1,0),Math.PI/4).add(orbit.target);orbit.update();draw();
+   }
+ }
+ const controls=new AbortController(),listen=(el,name,fn)=>el.addEventListener(name,fn,{signal:controls.signal});
+ listen(document,'keydown',ev=>{if(ev.key==='Escape'&&root.classList.contains('wide90'))action('fit')});
+ listen($('.focus90'),'change',ev=>{
+  const m=markers90[Number(ev.target.value)-1];if(!m)return;
+  const [x,z]=point(m.point);mode(false);clear();orbit.target.set(x,2,z);camera.position.set(x+12,60,z+34);orbit.update();info.textContent=m.caption;draw();
+  if(m.incident){if(root.classList.contains('wide90'))action('fit');onIncident(m.incident)}
+ });
+ listen(root,'click',ev=>{if(ev.target.dataset.op)action(ev.target.dataset.op)});
+ listen(sel,'change',()=>sel.value===''?overview():inspect(buildings[Number(sel.value)]));
+ listen(canvas,'keydown',ev=>{const op={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'forward',ArrowDown:'back'}[ev.key];if(op&&walking){ev.preventDefault();action(op)}});
+ listen(canvas,'pointerdown',ev=>{down={x:ev.clientX,y:ev.clientY,last:ev.clientX};canvas.setPointerCapture(ev.pointerId)});
+ listen(canvas,'pointermove',ev=>{if(walking&&down){yaw+=(down.last-ev.clientX)*.008;down.last=ev.clientX;look()}});
+ listen(canvas,'pointercancel',()=>down=null);
+ listen(canvas,'pointerup',ev=>{
+   const start=down;down=null;
+   if(!start||Math.hypot(ev.clientX-start.x,ev.clientY-start.y)>5)return;
+   const rect=canvas.getBoundingClientRect(),ray=new T.Raycaster();
+   ray.setFromCamera(new T.Vector2((ev.clientX-rect.left)/rect.width*2-1,1-(ev.clientY-rect.top)/rect.height*2),camera);
+   const hit=ray.intersectObjects(pins.children,false)[0]||ray.intersectObjects(targets,false)[0];
+   if(!hit)return;
+   const d=hit.object.userData;
+   if(d.item)return inspect(d.item);
+   info.textContent=d.caption;if(d.incident){if(root.classList.contains('wide90'))action('fit');onIncident(d.incident)}
+ });
+ orbit.addEventListener('change',draw);
+ const resize=new ResizeObserver(()=>{const width=stage.clientWidth,height=stage.clientHeight;if(!width||!height)return;camera.aspect=width/height;camera.updateProjectionMatrix();renderer.setSize(width,height,false);draw()});
+ resize.observe(stage);overview();
+ function update(markers){
+   if(pins.children.some(o=>!o.userData.incident&&o.userData.caption===info.textContent)&&!markers.some(m=>m.caption===info.textContent))info.textContent="Guard check-in changed or expired.";
+   if(JSON.stringify(markers90)===JSON.stringify(markers))return;
+   markers90=markers;
+   const menu=$('.focus90');menu.replaceChildren(new Option('Find a marker',''));
+   markers.forEach((m,i)=>menu.add(new Option((m.incident?'Report':'Guard')+' '+(i+1)+' · '+m.caption,String(i+1))));
+   pins.clear();
+   for(const m of markers){
+     const [x,z]=point(m.point);
+     const color=m.incident?0xd72c40:0x176ed3;
+     const pin=mesh(sphere,color,x,6,z,pins);pin.scale.setScalar(3.6);
+     pin.userData=m;
+     pin.material.depthTest=false;pin.material.depthWrite=false;pin.renderOrder=10;
+     const stem=box(x,3,z,.65,6,.65,color,pins);stem.userData=m;stem.renderOrder=9;
+   }
+   draw();
+ }
+ function dispose(){
+   resize.disconnect();controls.abort();orbit.dispose();
+   scene.traverse(obj=>obj.geometry?.dispose());materials.forEach(m=>m.dispose());
+   for(const m of [wall,roof,highlight,outline,tex,renderer])m.dispose();
+   root.replaceChildren();
+ }
+ return {update,dispose};
+}
+ADMIN90
+cat > "$target/apps/admin/components/Sidebar.tsx" <<'ADMIN90'
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { logout } from "@/lib/auth";
+
+const NAV = [
+  { href: "/overview",   label: "Overview" },
+  { href: "/incident-map", label: "Estate monitor" },
+  { href: "/emergency-services", label: "Emergency services" },
+  { href: "/visitors",   label: "Visitors" },
+  { href: "/residents",  label: "Residents" },
+  { href: "/community", label: "Community" },
+  { href: "/service-requests", label: "Jobs and services" },
+  { href: "/onboarding", label: "Onboard estate" }
+];
+
+export default function Sidebar() {
+  const path = usePathname();
+  return (
+    <aside className="app-sidebar w-56 bg-navy text-white min-h-screen p-4 flex flex-col">
+      <h1 className="text-xl font-bold mb-6">OikusNexus</h1>
+      <nav aria-label="Admin navigation" className="flex-1 space-y-1">
+        {NAV.map((n,i) => (<div key={n.href}>{[0,3,7].includes(i)&&<p className="group90">{i===0?"Operations":i===3?"Estate services":"Setup"}</p>}
+          <Link key={n.href} href={n.href} aria-current={path === n.href ? "page" : undefined}
+            className={`block px-3 py-2 rounded ${path === n.href ? "bg-amber text-navy font-semibold" : "hover:bg-white/10"}`}>
+            {n.label}
+          </Link></div>
+        ))}
+      </nav>
+      <button onClick={logout} className="text-left px-3 py-2 text-white/70 hover:text-white">
+        Sign out
+      </button>
+    </aside>
+  );
+}
+ADMIN90
+cat > "$target/apps/admin/app/globals.css" <<'ADMIN90'
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+body { font-family: system-ui, -apple-system, sans-serif; }
+
+/* Estate overview */
+.estate-shell{--ink:#3d2119;--muted:#714d3e;--line:#e8d6ca;--green:#99381e;--paper:#fff8f2;display:flex;min-height:100vh;color:var(--ink);background:var(--paper)}
+.estate-shell *:focus-visible{outline:3px solid #649a78;outline-offset:4px}
+.estate-shell .app-sidebar{width:218px;flex:0 0 218px;min-height:100vh;padding:27px 16px 19px;background:#3d2119;color:#fff8f2}
+.estate-shell .app-sidebar h1{display:flex;align-items:center;gap:9px;font-size:18px;letter-spacing:-.045em;margin:0 0 33px;padding:0 4px;white-space:nowrap}
+.estate-shell .app-sidebar h1:before{content:'O';display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#ffdec9;color:#3d2119;font-size:21px;font-weight:850}
+.estate-shell .app-sidebar nav a{border-radius:10px;color:#ffdec9;font-size:14px;font-weight:600;transition:background .2s,color .2s}
+.estate-shell .app-sidebar nav a[aria-current=page]{background:#ffdec9;color:#3d2119}
+.estate-main{width:100%;min-width:0;max-width:1440px;margin:0 auto;padding:25px clamp(20px,3.8vw,56px) 16px}
+.estate-header,.estate-utility,.estate-panel-header,.estate-gallery-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.estate-header{margin-bottom:20px}
+.estate-kicker{display:flex;align-items:center;gap:6px;color:#714d3e;font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+.estate-header h1{font-size:clamp(30px,3.2vw,46px);line-height:1.06;font-weight:810;letter-spacing:-.066em;margin-top:6px}
+.estate-utility{justify-content:flex-end}
+.estate-data-status,.estate-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:12px;font-weight:680;white-space:nowrap}
+.estate-data-status{color:#714d3e}
+.estate-data-status i{width:8px;height:8px;border-radius:50%;background:#448459}
+.estate-data-status i[data-tone=amber]{background:#996116}
+.estate-data-status i[data-tone=red]{background:#b02935}
+.estate-button{min-height:40px;padding:0 11px;border-radius:9px;border:1px solid #e8d6ca;background:#fff}
+.estate-button svg,.estate-panel .estate-kicker svg{width:15px;height:15px}
+.estate-button:disabled{opacity:.68;cursor:wait}
+.estate-button:hover:not(:disabled){background:#e4efe3}
+.estate-hero{position:relative;isolation:isolate;display:flex;align-items:center;min-height:clamp(265px,28vw,340px);padding:30px clamp(22px,4vw,56px);overflow:hidden;border-radius:21px;background:#3d2119;color:#fff;box-shadow:0 15px 24px -20px #193b2a70}
+.estate-hero:after{content:'';position:absolute;z-index:-1;inset:0;background:linear-gradient(90deg,#3d2119e8 0%,#3d2119c5 31%,#3d211948 68%,#3d211915 100%)}
+.estate-hero-photo,.estate-gallery-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.estate-hero-photo{z-index:-2;object-position:50% 52%;animation:estate-pan 4.6s cubic-bezier(.23,.65,.35,1) both}
+.estate-hero-copy{max-width:470px;animation:estate-in .62s cubic-bezier(.18,.7,.38,1) both}
+.estate-hero-tag{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;background:#3d2119c7;border:1px solid #d7eadd66;border-radius:100px;color:#fff8f2;font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+.estate-hero-tag svg{width:14px;height:14px}
+.estate-hero h2{max-width:16ch;font-family:Georgia,serif;font-weight:400;font-size:clamp(37px,4.6vw,72px);line-height:.98;letter-spacing:-.056em;margin:12px 0}
+.estate-hero-copy>p:not(.estate-hero-tag){color:#fff8f2;font-size:14px;line-height:1.5;max-width:34ch}
+.estate-hero-action,.estate-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:750;white-space:nowrap;transition:background .2s,color .2s}
+.estate-hero-action{background:#ffdec9;color:#3d2119;padding:9px 12px;min-height:42px;font-size:13px;border-radius:9px;margin-top:17px}
+.estate-hero-action:hover{background:#fff}
+.estate-hero-action svg,.estate-link svg{width:17px;height:17px}
+.estate-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0}
+.estate-stat,.estate-panel{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 4px 9px #193b2a07}
+.estate-stat{padding:14px 15px 15px;animation:estate-in .46s both}
+.estate-stat:nth-child(2){animation-delay:.09s}
+.estate-stat:nth-child(3){animation-delay:.18s}
+.estate-stat-heading{display:flex;align-items:center;gap:8px}
+.estate-icon{display:grid;flex:0 0 36px;width:36px;height:36px;place-items:center;border-radius:10px;background:#e5f0e4;color:#99381e}
+.estate-icon[data-tone=amber]{background:#fcf1dd;color:#775019}
+.estate-icon[data-tone=red]{background:#fbe7e8;color:#9a2835}
+.estate-stat h2{font-size:13px;font-weight:750}
+.estate-stat strong{display:block;font-size:36px;letter-spacing:-.062em;line-height:1.1;margin:8px 0 4px}
+.estate-stat strong.estate-value-danger{color:#a32634}
+.estate-stat p,.estate-empty{font-size:12px;line-height:1.4;color:var(--muted)}
+.estate-detail-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}
+.estate-panel{min-width:0;animation:estate-in .55s .18s both}
+.estate-panel-header{padding:15px 16px 11px}
+.estate-panel h2{font-size:clamp(18px,2vw,24px);font-weight:790;letter-spacing:-.042em;line-height:1.1;margin-top:4px}
+.estate-link{font-size:12px;color:#99381e;min-height:38px;padding:0 6px;border-radius:6px}
+.estate-link:hover{background:#e7f2e6}
+.estate-empty{padding:20px 16px}
+.estate-table-scroll{overflow-x:auto;border-radius:0 0 15px 15px}
+.estate-table{width:100%;font-size:12px;text-align:left;border-collapse:collapse}
+.estate-table th{color:#714d3e;background:#fff8f2;font-weight:700}
+.estate-table th,.estate-table td{padding:9px 10px;overflow-wrap:anywhere}
+.estate-table th:first-child,.estate-table td:first-child{padding-left:16px}
+.estate-table td{border-top:1px solid #fff8f2}
+.estate-table td:first-child{font-weight:700}
+.estate-table time{color:#714d3e;white-space:normal}
+.estate-badge{display:inline-flex;align-items:center;gap:5px;border-radius:99px;padding:3px 7px;font-size:10px;line-height:1.2;font-weight:760;background:#fff8f2;color:#714d3e;white-space:nowrap}
+.estate-badge:before{content:'';width:5px;height:5px;border-radius:100%;background:currentColor}
+.estate-badge[data-tone=green]{background:#e5f1e4;color:#215b39}
+.estate-badge[data-tone=amber]{background:#fcf0d4;color:#785117}
+.estate-badge[data-tone=red]{background:#fae5e7;color:#8e2632}
+.estate-gallery-photo{position:relative;overflow:hidden;isolation:isolate;height:clamp(126px,14vw,184px);margin:0 12px;border-radius:11px;background:#3d2119}
+.estate-gallery-photo:after{content:'';position:absolute;inset:45% 0 0;background:linear-gradient(transparent,#3d2119e8)}
+.estate-gallery-photo img{opacity:0;transition:opacity .48s ease,transform .55s ease;transform:scale(1.045)}
+.estate-gallery-photo img.is-visible{opacity:1;transform:scale(1)}
+.estate-gallery-photo figcaption{position:absolute;z-index:1;left:12px;bottom:10px;color:#fff;font-size:14px;font-weight:740}
+.estate-gallery-footer{padding:3px 10px 4px}
+.estate-gallery-dots,.estate-gallery-controls{display:flex;align-items:center}
+.estate-gallery-footer button{display:grid;place-items:center;width:40px;height:40px;border-radius:8px;color:#99381e}
+.estate-gallery-footer button:hover{background:#e8f2e6}
+.estate-gallery-controls button:first-child svg{transform:rotate(180deg)}
+.estate-gallery-controls svg{width:17px;height:17px}
+.estate-gallery-dots button{width:35px}
+.estate-gallery-dots span{width:8px;height:8px;background:#97aa9b;border-radius:50%}
+.estate-gallery-dots button[aria-pressed=true] span{background:#99381e;width:14px;border-radius:20px}
+.estate-footer{display:flex;gap:10px;color:#714d3e;font-size:11px;font-weight:750;margin-top:15px}
+.estate-footer span{font-weight:500}
+.estate-error{background:#fae9ea;color:#82242e;padding:12px 15px;border-radius:9px;margin-top:12px;font-size:13px;font-weight:640}
+@keyframes estate-pan{from{transform:scale(1.075) translateX(-.5%)}to{transform:scale(1) translateX(0)}}
+@keyframes estate-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:1000px){.estate-shell .app-sidebar{width:175px;flex-basis:175px}.estate-main{padding-inline:19px}.estate-stat{padding-inline:11px}}
+@media(max-width:800px){.estate-shell{display:block}.estate-shell .app-sidebar{width:100%;min-height:0;padding:8px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px}.estate-shell .app-sidebar h1{margin:0;grid-column:1;grid-row:1}.estate-shell .app-sidebar>button{grid-column:2;grid-row:1;font-size:12px;min-height:42px}.estate-shell .app-sidebar nav{grid-column:1/-1;display:flex;gap:4px;flex-wrap:wrap}.estate-shell .app-sidebar nav a{margin:0;font-size:12px;padding:8px;min-height:34px}.estate-main{padding:16px 15px 15px}.estate-hero{min-height:265px}}
+@media(max-width:600px){.estate-header{align-items:flex-start;margin-bottom:15px}.estate-utility{flex-direction:column;align-items:flex-end;gap:5px}.estate-hero{border-radius:15px}.estate-hero:after{background:linear-gradient(90deg,#3d2119e8,#3d211965)}.estate-stats{gap:6px;margin:12px 0}.estate-stat{padding:8px;border-radius:11px}.estate-stat-heading{flex-direction:column;align-items:flex-start;gap:5px}.estate-icon{width:30px;height:30px;flex-basis:30px}.estate-icon svg{width:17px;height:17px}.estate-stat h2{font-size:11px}.estate-stat strong{font-size:29px;margin-top:5px}.estate-stat p{font-size:10px}.estate-detail-grid{grid-template-columns:minmax(0,1fr);gap:12px}.estate-gallery-photo{height:175px}}
+@media(prefers-reduced-motion:reduce){.estate-shell *,.estate-shell *:before,.estate-shell *:after{animation:none!important;transition:none!important}}
+
+/* M77–78: shared management surfaces and accessible motion */
+body.bg-gray-50,body .bg-gray-50,body .bg-slate-50{background-color:#fff8f2;color:#39251f}
+body .bg-navy,body .bg-stone-800{background-color:#402219}
+body .text-navy{color:#402219}
+body .bg-amber{background-color:#ffdcc4;color:#442219}
+body button.bg-amber{background:#94351d;color:white;border-radius:12px;min-height:44px}
+body .text-blue-700,body .text-amber{color:#94351d}
+body .bg-navy .text-amber{color:#ffdcc4}
+body .text-gray-500,body .text-gray-600,body .text-gray-700{color:#68463a}
+body .border-gray-200,body .border-gray-100{border-color:#ead9cc}
+body .bg-gray-100,body .bg-slate-100{background-color:#f7eae0}
+body .app-sidebar{background-color:#402219;background-image:linear-gradient(#fff1df0a 1px,transparent 1px),linear-gradient(90deg,#fff1df08 1px,transparent 1px);background-size:68px 34px}
+body .app-sidebar nav a{border-radius:10px;min-height:44px}
+body :is(input,textarea,select):not([type=checkbox]):not([type=radio]){border-color:#d6b8a7;border-radius:10px}
+body :is(button,a,input,textarea,select):focus-visible{outline:3px solid #b6532c;outline-offset:3px}
+body .app-sidebar :focus-visible{outline-color:#ffdcc4}
+@media(prefers-reduced-motion:no-preference){
+ body button,body .app-sidebar a{transition:background-color .16s ease,box-shadow .16s ease}
+ body button:enabled:active{transform:translateY(1px)}
+}
+@media(prefers-reduced-motion:reduce){body *,body *::before,body *::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+.nx-ops{padding:20px;overflow-wrap:anywhere}
+.nx-ops h2{font-size:20px;font-weight:750}
+.nx-ops div{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.nx-ops h3{font-size:13px;font-weight:700;color:var(--green)}
+.nx-ops strong{font-size:clamp(19px,2vw,26px);font-variant-numeric:tabular-nums}
+.nx-ops p{color:var(--muted);font-size:13px}
+.estate-hero:after{background:linear-gradient(90deg,#37190ffc 0%,#37190fea 32%,transparent 73%)}
+@media(max-width:1050px){.estate-hero:after{background:linear-gradient(90deg,#37190ffa,#37190fc9 55%,#37190f22)}}
+@media(max-width:600px){.estate-hero:after{background:#321409c9}}
+
+/* White press state, including nested captions and navigation actions. */
+body :is(button,[role="button"],[role="tab"],a,input[type="submit"],input[type="button"]):not(:disabled):not([aria-disabled="true"]):active,
+body :is(button,[role="button"],[role="tab"],a):not(:disabled):not([aria-disabled="true"]):active * {
+ background:#fff!important;color:#572b1c!important;border-color:#572b1c!important;transition:none!important;opacity:1!important;
+}
+body :is(button,[role="button"],[role="tab"],a):not(:disabled):not([aria-disabled="true"]):active{box-shadow:inset 0 0 0 1px #572b1c!important}
+
+main :is(section,article,form).bg-white:not(.estate-hero){border:1px solid #ead9cc;border-radius:18px;box-shadow:0 4px 14px #47251908;padding:clamp(14px,2vw,24px);margin-bottom:16px}
+main :is(section,article).bg-white > h2{border-left:4px solid #a04424;padding-left:12px;margin-bottom:14px;color:#4a261c}
+main table thead{background:#fbece2;color:#612c1d}
+main table tbody tr+tr{border-top:1px solid #ecdfd4}
+main table td,main table th{padding:12px}
+main :is(section,article) label{font-weight:600}
+
+.group90{color:#efbfa4;font-size:10px;font-weight:750;letter-spacing:.13em;text-transform:uppercase;padding:14px 12px 4px}
+.watch90,.layers90,.alarm90{display:flex;align-items:center;flex-wrap:wrap;gap:14px;background:#fff;border:1px solid #ead6c8;border-radius:18px;padding:18px;margin:14px 0;color:#402219}
+.watch90>div{flex:1 1 128px}.watch90 p{font-size:13px;color:#714d3e}.watch90 b{font-size:25px}.go90{background:#92391e;color:white;padding:12px 16px;border-radius:12px;font-weight:700}
+.alarm90{display:block;background:#fff1ee;color:#84241e;border-color:#d38a75;max-height:260px;overflow:auto}.alarm90 div{padding:10px 0;border-bottom:1px solid #eccbc0}.alarm90 h2,.alarm90 a{font-weight:bold}
+.map90{background:#fff9f3;color:#422319}.map90>section{background:white;border:1px solid #ead6c8;border-radius:16px;padding:16px}.layers90 input{accent-color:#983821}.layers90 label{padding:6px}
+.map90 .nxworld{background:#402219;border-color:#402219}.map90 .nxworld button,.map90 .nxworld select{background:#633727;color:white;border-color:#a5735d}.map90 .nxworld button:hover,.map90 .nxworld button:active{background:white;color:#402219}.map90 .nxworld .nxbar button:first-child{background:#ffe2ce;color:#402219}
+.map90 .wide90{position:fixed;inset:0;z-index:9999;border-radius:0;overflow:auto;margin:0!important;display:flex;flex-direction:column}.map90 .wide90 .nxstage{flex:1;min-height:260px}.map90 .nxinfo,.map90 .nxfoot{color:#fff0e4}
+@media(max-width:800px){.group90{display:none}.map90{padding:12px}.app-sidebar nav>div{flex:0 0 auto}.map90 .nxbar>*{font-size:13px!important}}
+ADMIN90
