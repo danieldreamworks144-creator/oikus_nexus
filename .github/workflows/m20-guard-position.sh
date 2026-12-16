@@ -7090,3 +7090,57 @@ export default function Command98(){
  </section>
 }
 UI98
+
+# M99
+node - "$target" <<'REPORT99'
+const fs=require('fs'),dir=process.argv[2]+'/apps/',api=dir+'api/src/me/';
+function add(file,mark,text){
+ const src=fs.readFileSync(file,'utf8');
+ if(!src.includes(mark))throw Error('Unexpected source '+file);
+ fs.writeFileSync(file,src.replace(mark,()=>text+mark));
+}
+add(api+'me.service.ts','  async cameras96(',"  async report99(u:AuthUser & {impersonatedBy?:string|null},month:string){\n    const estateId=requireEstate(u);\n    if(u.role!==\"ESTATE_ADMIN\")throw new ForbiddenException();\n    const now=new Date(),current=new Date(now.getTime()+3600000).toISOString().slice(0,7);\n    if(!/^20\\d\\d-(0[1-9]|1[0-2])$/.test(month)||month>current)throw new ConflictException(\"Choose a valid month\");\n    const [year,m]=month.split(\"-\").map(Number);\n    const createdAt={gte:new Date(Date.UTC(year,m-1,1,-1)),lt:new Date(Math.min(Date.UTC(year,m,1,-1),now.getTime()))};\n    return withTenant(estateId,async tx=>{\n      await this.member(tx,u);\n      const estate=await tx.estate.findFirst({where:{id:estateId},select:{name:true}});\n      if(!estate)throw new ForbiddenException();\n      const where={estateId,createdAt};\n      const incidents=await tx.incident.count({where});\n      const alarms=await tx.alarm.findMany({where,select:{createdAt:true,events:{where:{estateId,type:\"ACKNOWLEDGED\",createdAt:{lt:createdAt.lt}},orderBy:{createdAt:\"asc\"},take:1,select:{createdAt:true}}}});\n      const times=alarms.flatMap(a=>a.events.length?[Math.max(0,a.events[0].createdAt.getTime()-a.createdAt.getTime())]:[]);\n      const shifts=await tx.auditLog.count({where:{...where,entityType:\"GuardShift94\",action:\"CLOCK_IN\"}});\n      const opened=await tx.auditLog.count({where:{...where,entityType:\"EstateWorks95\",action:{in:[\"Power\",\"Water\",\"Generator\",\"Maintenance\"]}}});\n      const closed=await tx.auditLog.count({where:{...where,entityType:\"EstateWorks95\",action:\"RESOLVED\"}});\n      return {estate:estate.name,month,generated:now.toISOString(),partial:current===month,incidents,alarms:alarms.length,ack:times.length,seconds:times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length/1000):null,shifts,opened,closed};\n    });\n  }\n");
+add(api+'me.controller.ts','  @Get("cameras")',`
+  @Get("management-report/:month") @Roles("ESTATE_ADMIN") @Header("Cache-Control","no-store")
+  report99(@CurrentUser() u:AuthUser,@Param("month") month:string){return this.me.report99(u,month)}
+`);
+add(dir+'admin/app/overview/layout.tsx','{children}</>','<a href="/management-report" style={{display:"block",background:"#fff8f1",padding:"14px 4%",color:"#71331f",fontWeight:750}}>Monthly management report →</a>');
+REPORT99
+mkdir -p "$target/apps/admin/app/management-report"
+cat > "$target/apps/admin/app/management-report/page.tsx" <<'UI99'
+"use client";
+import {useEffect,useState} from "react";
+import {api} from "@/lib/api";
+import {isLoggedIn} from "@/lib/auth";
+type Report={estate:string;month:string;generated:string;partial:boolean;incidents:number;alarms:number;ack:number;seconds:number|null;shifts:number;opened:number;closed:number};
+export default function Report99(){
+ const [month,pick]=useState(""),[data,set]=useState<Report>(),[error,warn]=useState(""),[version,refresh]=useState(0);
+ const current=()=>new Date(Date.now()+3600000).toISOString().slice(0,7);
+ useEffect(()=>{pick(current())},[]);
+ useEffect(()=>{
+  if(!month)return;
+  if(!isLoggedIn()){location.replace("/login");return}
+  let active=true;const ac=new AbortController(),t=setTimeout(()=>ac.abort(),20000);
+  api<Report>("/me/management-report/"+encodeURIComponent(month),{cache:"no-store",signal:ac.signal})
+   .then(r=>{if(active)set(r)}).catch(()=>{if(active)warn("Report unavailable. Check your connection and admin access, then retry.")}).finally(()=>clearTimeout(t));
+  return()=>{active=false;clearTimeout(t);ac.abort()}
+ },[month,version]);
+ const r=data?.month===month?data:undefined;
+ return <main className="report99">
+ <style>{`.report99{max-width:890px;margin:0 auto;background:#fffaf5;color:#42271d;padding:clamp(16px,4vw,40px);line-height:1.6}.report99 nav{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:24px}.report99 :is(a,input,button){padding:9px 12px;border-radius:12px;border:1px solid #ac6449;color:#532716;background:white}.report99 button{background:#923e25;color:white}.report99 button:active{background:white;color:#532716}.report99 h1{font-size:28px;font-weight:bold;overflow-wrap:anywhere}.report99 h2{font-weight:700;color:#87381e;margin-top:22px}.report99 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:10px 0}.report99 dl div{background:white;border:1px solid #e8cfbf;border-radius:15px;padding:14px;break-inside:avoid}.report99 dd{font-size:24px;font-weight:750}.report99 footer{margin-top:24px;border-top:2px solid #9b4327;padding-top:12px;font-size:13px}@media print{.report99 nav{display:none}.report99{background:white;padding:0}.report99 dl{grid-template-columns:repeat(3,1fr)}body{background:white!important}}`}</style>
+ <nav><a href="/overview">← Overview</a><input aria-label="Report month" type="month" min="2000-01" max={month?current():undefined} value={month} onChange={e=>{set(undefined);warn("");pick(e.target.value)}}/>
+ <button disabled={!month} onClick={()=>{set(undefined);warn("");refresh(v=>v+1)}}>Refresh</button>
+ {r&&<button onClick={()=>window.print()}>Print / Save PDF</button>}</nav>
+ <b>OIKUS NEXUS · MANAGEMENT REPORT</b>
+ {error?<p role="alert">{error}</p>:!r?<p>{month?"Preparing report…":"Select a month."}</p>:<>
+ <h1>{r.estate}</h1><p>{r.month} · {r.partial?"Month to date":"Full calendar month"} · West Africa Time</p>
+ <h2>Security and response</h2>
+ <dl>{[["Incidents reported",r.incidents],["Guard shifts started",r.shifts],["Alarms raised",r.alarms],["Acknowledged in period",r.ack],["No acknowledgement by cutoff",r.alarms-r.ack],["Average time to acknowledge",r.seconds===null?"No data":Math.floor(r.seconds/60)+"m "+r.seconds%60+"s"]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+ <p>Response time uses the first recorded acknowledgement for alarms raised and acknowledged within this period. It does not measure arrival time.</p>
+ <h2>Utilities and maintenance</h2>
+ <dl><div><dt>Issues opened</dt><dd>{r.opened}</dd></div><div><dt>Issues resolved</dt><dd>{r.closed}</dd></div><div><dt>Change in open issues</dt><dd>{r.opened>r.closed?"+":""}{r.opened-r.closed}</dd></div></dl>
+ <p>Resolutions can include older issues. Counts reflect recorded activity only. A zero can also mean tracking had not started.</p>
+ <footer>Generated {new Date(r.generated).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})} WAT · Estate management use</footer></>}
+ </main>
+}
+UI99
