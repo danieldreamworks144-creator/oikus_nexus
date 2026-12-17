@@ -1,0 +1,139 @@
+name: Build Nexus Android pilots
+on:
+  push:
+    paths: [".github/workflows/nexus-android.yml"]
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: HTTPS API base for the pilot, including /api/v1
+        required: true
+        default: https://oikus-nexus-api.onrender.com/api/v1
+permissions:
+  contents: read
+jobs:
+  apk:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        app: [guard, resident]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || 'https://oikus-nexus-api.onrender.com/api/v1' }}
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Generate Nexus apps
+        shell: bash
+        run: |
+          node -e 'const url = new URL(process.env.EXPO_PUBLIC_API_URL); if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/\/api\/v1$/.test(url.pathname)) throw new Error("Use an HTTPS API base ending /api/v1");'
+          bash oikusnexus-bootstrap.sh guard-pilot
+          cd guard-pilot
+          for milestone in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh; do bash "../$milestone"; done
+          bash ../m13-m18-nexus-staging.sh .
+          bash ../m19-emergency-services.sh .
+          bash ../.github/workflows/m20-guard-position.sh .
+      - name: Configure Android app and install dependencies
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
+        run: |
+          node -e 'const a=require("./app.json"); a.expo.android.package="com.oikusnexus.${{ matrix.app }}"; require("fs").writeFileSync("app.json", JSON.stringify(a,null,2));'
+          npm install --no-audit --no-fund
+      - name: Generate Android project
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
+        run: npx expo prebuild --platform android --no-install
+      - name: Set up Android SDK and add sdkmanager to PATH
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Prepare Android build tools
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        shell: bash
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(command -v sdkmanager) || { echo "::error::Android SDK manager unavailable"; exit 1; }
+          fi
+          "$manager" --sdk_root="$ANDROID_HOME" 'platforms;android-34' 'build-tools;34.0.0' 'cmake;3.22.1' 'ndk;26.1.10909125'
+          cat > "$RUNNER_TEMP/guard-ndk.init.gradle" <<'GRADLE'
+          // Put the affected libraries ahead of plugin portal redirects.
+          def preferLibraries = { repos ->
+              if (System.getenv("NEXUS_MIRROR") == "yes") {
+                  repos.maven { mirror ->
+                      mirror.name = "NexusCentralLibraries"
+                      mirror.url = "https://maven-central.storage-download.googleapis.com/maven2/"
+                      mirror.content {
+                          includeGroup("org.jetbrains.kotlin")
+                          includeGroup("org.jetbrains.kotlinx")
+                          includeGroup("com.google.code.gson")
+                          includeGroup("org.jetbrains")
+                      }
+                  }
+              }
+          }
+          def useMirror = { repos ->
+              repos.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).all { repo ->
+                  if ((repo.url?.host in ["repo.maven.apache.org", "repo1.maven.org"]) && System.getenv("NEXUS_MIRROR") == "yes") {
+                      repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+          }
+          gradle.beforeSettings { settings ->
+              def plugins = settings.pluginManagement.repositories
+              preferLibraries(plugins)
+              if (System.getenv("NEXUS_MIRROR") == "yes") {
+                  plugins.gradlePluginPortal()
+              }
+              useMirror(plugins)
+              useMirror(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              preferLibraries(project.buildscript.repositories)
+              useMirror(project.buildscript.repositories)
+              useMirror(project.repositories)
+              project.pluginManager.withPlugin("com.android.library") {
+                  project.extensions.getByName("androidComponents").finalizeDsl { android ->
+                      android.ndkVersion = "26.1.10909125"
+                  }
+              }
+          }
+          GRADLE
+      - name: Compile Android APK
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        shell: bash
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/nexus-gradle.log"
+          for attempt in 1 2 3; do
+            export NEXUS_MIRROR=yes
+            if [[ "$attempt" == 2 ]] && grep -Eiq 'Could not (GET|HEAD).*maven-central.storage-download.googleapis.com' "$log" && ! grep -Eiq '429|Too Many Requests' "$log"; then
+              export NEXUS_MIRROR=no
+            fi
+            echo "Attempt $attempt: prefer Google Central mirror = $NEXUS_MIRROR"
+            if bash ./gradlew --stacktrace --no-daemon --max-workers=2 -I "$RUNNER_TEMP/guard-ndk.init.gradle" -PreactNativeArchitectures=arm64-v8a :app:assembleRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eiq 'status code (429|50[0234])|Too Many Requests|Connection timed out|Read timed out|Could not (GET|HEAD).*maven-central.storage-download.googleapis.com' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Dependency download failed. Waiting before retrying dependency resolution."
+            sleep "$((attempt * 45))"
+          done
+      - name: Verify APK signature
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-${{ matrix.app }}-android-pilot
+          path: guard-pilot/apps/mobile-${{ matrix.app }}/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
