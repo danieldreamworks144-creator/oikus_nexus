@@ -1,0 +1,67 @@
+name: Publish Nexus Android downloads
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-nexus.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency: nexus-android-pilot-22
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'danieldreamworks144-creator/oikus_nexus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REV: bf2288b4442b4b3f2dd0e1f8375d757b23a539e6
+      TAG: nexus-android-22
+    steps:
+      - name: Check Build 22, verify archives and inspect Android signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          run="repos/$GH_REPO/actions/runs/50001854468"
+          gh api "$run" | jq -e --arg sha "$REV" '.head_sha==$sha and .conclusion=="success" and .head_branch=="main"'
+          gh api "$run/artifacts" > artifacts.json
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$tools"
+          get_app() {
+            local role=$1 id=$2 digest=$3 name="Oikus-$1.apk"
+            jq -e --argjson id "$id" --arg n "nexus-${role,,}-android-pilot" '.artifacts[] | select(.id==$id and .name==$n and .expired==false)' artifacts.json
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$role.zip"
+            echo "$digest  $role.zip" | sha256sum -c -
+            unzip -p "$role.zip" app-release.apk > "$name"
+            "$tools" verify --print-certs "$name"
+            "$(dirname "$tools")/aapt" dump badging "$name" > "$role.info"
+            grep -F "package: name='com.oikusnexus.${role,,}'" "$role.info"
+          }
+          get_app Resident 17091513947 f8bf52d2b59c4c4b8ac908faff0b6e81a6f65391b538631e21370eb2dd327c3e
+          get_app Guard 17092218015 dc2d5186338d2efc4c6c0f4ca9603413735779844808f21de14e29f5ee1c383c
+          sha256sum Oikus-*.apk > SHA256SUMS.txt
+      - name: Publish both APKs on one public browser page
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://github.com/$GH_REPO/releases"
+          cat > page.md <<END
+          Choose your app for Android (64-bit ARM). You need an estate account to sign in.
+
+          ### [Download Resident APK]($url/download/$TAG/Oikus-Resident.apk)
+          Create visitor passes, message security and request maintenance.
+
+          ### [Download Guard APK]($url/download/$TAG/Oikus-Guard.apk)
+          Verify passes, record visits and report incidents.
+
+          Open the downloaded APK on your Android phone to install. These are pilot builds distributed outside Google Play. No ZIP extraction needed.
+
+          Estate administrators: [Open the web dashboard](https://oikus-nexus-admin.onrender.com/login)
+          END
+          gh release create "$TAG" Oikus-Resident.apk Oikus-Guard.apk SHA256SUMS.txt --repo "$GH_REPO" --target "$REV" --title "Oikus Nexus | Android pilot downloads" --notes-file page.md --prerelease
+          for app in Resident Guard; do
+            curl --retry 3 --retry-all-errors -fsSL "$url/download/$TAG/Oikus-$app.apk" -o "$app.check"
+            cmp "$app.check" "Oikus-$app.apk"
+          done
+          echo "Verified public page: $url/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
