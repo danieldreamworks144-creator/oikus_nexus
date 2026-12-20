@@ -1,0 +1,262 @@
+name: Build Nexus Android pilots
+on:
+  push:
+    branches: [main]
+    paths: ["*.sh", ".github/workflows/*.sh", ".github/workflows/nexus-android.yml"]
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: HTTPS API base for the pilot, including /api/v1
+        required: true
+        default: https://oikus-nexus-api.onrender.com/api/v1
+permissions:
+  contents: read
+concurrency:
+  group: nexus-production
+  cancel-in-progress: false
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Check signing setup before building
+        env:
+          STORE: ${{ secrets.NEXUS_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.NEXUS_STORE_PASSWORD }}
+          PIN: ${{ vars.NEXUS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$PASS"
+          [[ "$PIN" =~ ^[A-Fa-f0-9]{64}$ ]]
+          key="$RUNNER_TEMP/check.p12"
+          trap 'rm -f "$key"' EXIT
+          printf %s "$STORE" | base64 -d > "$key"
+          cert=$(keytool -exportcert -alias nexus -keystore "$key" -storetype PKCS12 -storepass:env PASS | sha256sum | cut -d' ' -f1)
+          test "$cert" = "${PIN,,}"
+  apk:
+    needs: ready
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        app: [guard, resident]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || 'https://oikus-nexus-api.onrender.com/api/v1' }}
+      SITE: https://oikusnexus.netlify.app
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Generate Nexus apps
+        shell: bash
+        run: |
+          node -e 'const url = new URL(process.env.EXPO_PUBLIC_API_URL); if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/\/api\/v1$/.test(url.pathname)) throw new Error("Use an HTTPS API base ending /api/v1");'
+          bash oikusnexus-bootstrap.sh guard-pilot
+          cd guard-pilot
+          for milestone in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh; do bash "../$milestone"; done
+          bash ../m13-m18-nexus-staging.sh .
+          bash ../m19-emergency-services.sh .
+          bash ../.github/workflows/m20-guard-position.sh .
+      - name: Configure Android app and install dependencies
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
+        run: |
+          node -e 'const a=require("./app.json"); a.expo.android.versionCode=10000+Number(process.env.GITHUB_RUN_NUMBER); a.expo.android.package="com.oikusnexus.${{ matrix.app }}"; require("fs").writeFileSync("app.json", JSON.stringify(a,null,2));'
+          node <<'NODE'
+          const fs=require('fs'), site=process.env.SITE.replace(/\/$/,'');
+          if(!/^https:\/\/[a-z0-9-]+\.netlify\.app$/.test(site)) throw Error('Set NEXUS_SITE to the production Netlify URL');
+          const src=fs.readFileSync('App.tsx','utf8');
+          if(!src.includes('<Dialog88/>')) throw Error('App layout changed');
+          fs.writeFileSync('App.tsx', 'import NexusUpdate115 from "./NexusUpdate115";\n'+src.replace('<Dialog88/>','<Dialog88/><NexusUpdate115/>'));
+          fs.writeFileSync('NexusUpdate115.js', `
+          import React from 'react';
+          import {Alert,AppState,Linking} from 'react-native';
+          const site=${JSON.stringify(site)}, current=${Number(process.env.GITHUB_RUN_NUMBER)};
+          export default function NexusUpdate115(){
+            React.useEffect(()=>{
+              let alive=true, shown=false, busy=false;
+              async function check(){
+                if(shown||busy||AppState.currentState==='background')return;
+                busy=true;
+                try{
+                  const r=await fetch(site+'/version.json?t='+Date.now());
+                  if(!r.ok)return;
+                  const {build}=await r.json();
+                  if(!alive||AppState.currentState!=='active'||!Number.isSafeInteger(build)||build<=current)return;
+                  shown=true;
+                  const role='${{ matrix.app }}'==='guard'?'Guard':'Resident';
+                  Alert.alert('Oikus '+role+' update','Build '+build+' is ready. Android will ask you to confirm installation.',[
+                    {text:'Later',style:'cancel'},
+                    {text:'Update Now',onPress:()=>Linking.openURL(site+'/apps-'+build+'/Oikus-'+role+'.apk').catch(()=>Alert.alert('Open in Chrome',site))}
+                  ]);
+                }catch{}finally{busy=false}
+              }
+              const sub=AppState.addEventListener('change',state=>{if(state==='active')check()});
+              const timer=setTimeout(check,2500);
+              return ()=>{alive=false;clearTimeout(timer);sub.remove()};
+            },[]);
+            return null;
+          }`);
+          NODE
+          echo 'export default function NexusUpdate115(): null;' > NexusUpdate115.d.ts
+          npm install --no-audit --no-fund
+      - name: Generate Android project
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}
+        run: npx expo prebuild --platform android --no-install
+      - name: Set up Android SDK and add sdkmanager to PATH
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Prepare Android build tools
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        shell: bash
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(command -v sdkmanager) || { echo "::error::Android SDK manager unavailable"; exit 1; }
+          fi
+          "$manager" --sdk_root="$ANDROID_HOME" 'platforms;android-34' 'build-tools;34.0.0' 'cmake;3.22.1' 'ndk;26.1.10909125'
+          cat > "$RUNNER_TEMP/guard-ndk.init.gradle" <<'GRADLE'
+          // Put the affected libraries ahead of plugin portal redirects.
+          def preferLibraries = { repos ->
+              if (System.getenv("NEXUS_MIRROR") == "yes") {
+                  repos.maven { mirror ->
+                      mirror.name = "NexusCentralLibraries"
+                      mirror.url = "https://maven-central.storage-download.googleapis.com/maven2/"
+                      mirror.content {
+                          includeGroup("org.jetbrains.kotlin")
+                          includeGroup("org.jetbrains.kotlinx")
+                          includeGroup("com.google.code.gson")
+                          includeGroup("org.jetbrains")
+                      }
+                  }
+              }
+          }
+          def useMirror = { repos ->
+              repos.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).all { repo ->
+                  if ((repo.url?.host in ["repo.maven.apache.org", "repo1.maven.org"]) && System.getenv("NEXUS_MIRROR") == "yes") {
+                      repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+          }
+          gradle.beforeSettings { settings ->
+              def plugins = settings.pluginManagement.repositories
+              preferLibraries(plugins)
+              if (System.getenv("NEXUS_MIRROR") == "yes") {
+                  plugins.gradlePluginPortal()
+              }
+              useMirror(plugins)
+              useMirror(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              preferLibraries(project.buildscript.repositories)
+              useMirror(project.buildscript.repositories)
+              useMirror(project.repositories)
+              project.pluginManager.withPlugin("com.android.library") {
+                  project.extensions.getByName("androidComponents").finalizeDsl { android ->
+                      android.ndkVersion = "26.1.10909125"
+                  }
+              }
+          }
+          GRADLE
+      - name: Compile Android APK
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        shell: bash
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/nexus-gradle.log"
+          for attempt in 1 2 3; do
+            export NEXUS_MIRROR=yes
+            if [[ "$attempt" == 2 ]] && grep -Eiq 'Could not (GET|HEAD).*maven-central.storage-download.googleapis.com' "$log" && ! grep -Eiq '429|Too Many Requests' "$log"; then
+              export NEXUS_MIRROR=no
+            fi
+            echo "Attempt $attempt: prefer Google Central mirror = $NEXUS_MIRROR"
+            if bash ./gradlew --stacktrace --no-daemon --max-workers=2 -I "$RUNNER_TEMP/guard-ndk.init.gradle" -PreactNativeArchitectures=arm64-v8a :app:assembleRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eiq 'status code (429|50[0234])|Too Many Requests|Connection timed out|Read timed out|Could not (GET|HEAD).*maven-central.storage-download.googleapis.com' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Dependency download failed. Waiting before retrying dependency resolution."
+            sleep "$((attempt * 45))"
+          done
+      - name: Verify APK signature
+        working-directory: guard-pilot/apps/mobile-${{ matrix.app }}/android
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-${{ matrix.app }}-android-pilot
+          overwrite: true
+          path: guard-pilot/apps/mobile-${{ matrix.app }}/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: apk
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.api_url == 'https://oikus-nexus-api.onrender.com/api/v1')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nexus-*-android-pilot
+          path: incoming
+      - name: Sign and verify both packages
+        env:
+          STORE: ${{ secrets.NEXUS_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.NEXUS_STORE_PASSWORD }}
+          PIN: ${{ vars.NEXUS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/nexus.p12"
+          trap 'rm -f "$key"' EXIT
+          test -n "$PASS"
+          printf %s "$STORE" | base64 -d > "$key"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          mkdir signed
+          for role in Resident Guard; do
+            apk="signed/Oikus-$role.apk"
+            "$tools" sign --ks "$key" --ks-pass env:PASS --ks-key-alias nexus --out "$apk" "incoming/nexus-${role,,}-android-pilot/app-release.apk"
+            info=$("$tools" verify --print-certs "$apk")
+            ! grep -qi 'Android Debug' <<< "$info" || exit 1
+            cert=$(awk '/certificate SHA-256 digest:/ {print $NF}' <<< "$info")
+            test -n "$cert" && test "$cert" = "${PIN,,}" || exit 1
+            meta=$(dirname "$tools")/aapt
+            line=$("$meta" dump badging "$apk" | sed -n '1p')
+            grep -Fq "package: name='com.oikusnexus.${role,,}' versionCode='$((10000+GITHUB_RUN_NUMBER))'" <<< "$line"
+          done
+      - name: Release both apps and advance Netlify together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n=$GITHUB_RUN_NUMBER
+          test "$n" -gt 22
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if test -f nexus-release.json; then
+            test "$n" -gt "$(jq -er .build nexus-release.json)"
+          fi
+          jq -n --argjson build "$n" --arg source "$GITHUB_SHA" --arg Resident "$(sha256sum signed/Oikus-Resident.apk | cut -d' ' -f1)" --arg Guard "$(sha256sum signed/Oikus-Guard.apk | cut -d' ' -f1)" '{build:$build,source:$source,Resident:$Resident,Guard:$Guard}' > nexus-release.json
+          tag="nexus-android-$n"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Oikus Android $n" --notes "Resident and Guard. Signed Android ARM64 packages." signed/*.apk nexus-release.json --latest=false
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add nexus-release.json
+          git commit -m "Publish Android build $n to Netlify"
+          gh auth setup-git
+          git push origin HEAD:main
