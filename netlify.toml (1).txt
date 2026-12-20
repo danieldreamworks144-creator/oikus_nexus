@@ -1,0 +1,36 @@
+[build]
+publish = "public"
+command = '''
+set -eu
+mkdir -p public
+python3 - <<'PY'
+import json,hashlib,re,subprocess,pathlib
+P=pathlib.Path
+s=P('.github/workflows/m20-guard-position.sh').read_text()
+page=s.split("'WEB840'\n",1)[1].split('\nWEB840',1)[0].replace('href="/login"','href="https://oikus-nexus-admin.onrender.com/login"')
+m=json.loads(P('nexus-release.json').read_text()) if P('nexus-release.json').exists() else dict(build=22,Resident='8ee7f52ea051f7f81e4e5dfb5aeb964d799020be0c07a41052fec02e7818a842',Guard='e8e1a5be8df02df90f7f27f15ae11a15f597d228cc602df027de1ffeeca2b685')
+n=m['build']
+if type(n)!=int or n<22: raise ValueError('Invalid build')
+folder=P(f'public/apps-{n}')
+folder.mkdir(exist_ok=True)
+page=page.replace('BUILD 22',f'BUILD {n}').replace('/apps-22/',f'/apps-{n}/')
+for role in ('Resident','Guard'):
+ p=folder/f'Oikus-{role}.apk'
+ url=f'https://github.com/danieldreamworks144-creator/oikus_nexus/releases/download/nexus-android-{n}/{p.name}'
+ subprocess.run(['curl','-fsSL','--retry','3','--max-time','240',url,'-o',str(p)],check=True)
+ if hashlib.sha256(p.read_bytes()).hexdigest()!=m[role]: raise ValueError(role+' checksum mismatch')
+ if f'/apps-{n}/{p.name}' not in page: raise ValueError('Missing link')
+ page=re.sub(f'Download {role} · [0-9]+ MB',f'Download {role} · {round(p.stat().st_size/1e6)} MB',page)
+P('public/index.html').write_text(page)
+P('public/version.json').write_text(json.dumps(m))
+PY
+'''
+[[headers]]
+for = "/apps-*"
+[headers.values]
+Content-Disposition = "attachment"
+Content-Type = "application/vnd.android.package-archive"
+[[headers]]
+for = "/version.json"
+[headers.values]
+Cache-Control = "no-store"
