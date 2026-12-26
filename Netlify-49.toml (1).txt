@@ -1,0 +1,49 @@
+[build]
+publish = "public"
+command = '''
+set -eu
+mkdir -p public
+python3 - <<'PY'
+import json,re,pathlib,subprocess
+P=pathlib.Path
+page=r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download Oikus Nexus</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff8ed;color:#371e15;font:17px/1.55 system-ui,sans-serif}main{width:min(920px,91%);margin:auto;padding:30px 0}nav{display:flex;justify-content:space-between;align-items:center}a{color:#8b311c;font-weight:700}header{margin:32px 0;padding:clamp(22px,5vw,52px);background:#51271b;color:#fff8ed;border-radius:24px;position:relative;overflow:hidden}header:before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,#472016 30%,transparent),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='50'%3E%3Cpath d='M0 0H100M0 25H100M50 0V25M0 25V50' stroke='%23985034' fill='none'/%3E%3C/svg%3E");opacity:.7}header>*{position:relative}h1{font:700 clamp(36px,6vw,65px)/1.05 Georgia;margin:15px 0}small{letter-spacing:1.4px;font-weight:bold;color:#ffceaa;font-size:12px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:20px}article{background:white;border:1px solid #ecdccc;border-radius:24px;padding:26px;display:flex;flex-direction:column}svg{width:74px;height:74px;border-radius:20px}h2{margin:16px 0 0;font-size:28px}p{margin:8px 0 22px;color:#705349}article a{display:block;padding:15px 6px;text-align:center;text-decoration:none;background:#a43a20;color:white;border-radius:14px;margin-top:auto;border:2px solid transparent}article+article a{background:#392018}article a:active{background:white;color:#392018;border-color:currentColor}details{margin:25px 0 12px;border-bottom:1px solid #dfcbbb;padding-bottom:18px}summary{cursor:pointer;font-weight:700}footer{font-size:14px;color:#705349}
+</style><main><nav><strong>Oikus Nexus</strong><a href="https://oikus-nexus-admin.onrender.com/login">Admin sign in ↗</a></nav>
+<header><small>ANDROID PILOT &nbsp; / &nbsp; BUILD 22</small><h1>Your estate, connected.</h1>Choose your app for Android. You’ll need an estate account to sign in.</header>
+<section><article><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><rect width="100" height="100" fill="#AA4225"/><path d="M19 43L50 19L81 43L73 51L50 33L27 51Z" fill="#FFF7EA" fill-rule="evenodd"/><path d="M26 54H46V64H26ZM26 68H39V78H26ZM43 68H57V78H43ZM61 68H74V78H61ZM54 54H74V64H54ZM43 40H57V50H43Z" fill="#FFF7EA" fill-rule="evenodd"/></svg><h2>Resident</h2><p>Invite visitors, share QR passes and message your estate team.</p><a download href="/apps-22/Oikus-Resident.apk">Download Resident · 65 MB</a></article>
+<article><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><rect width="100" height="100" fill="#392018"/><path d="M19 43L50 19L81 43L73 51L50 33L27 51Z" fill="#FFF7EA" fill-rule="evenodd"/><path d="M26 51L36 44V55L50 67L64 55V44L74 51V60L50 81L26 60Z" fill="#FFF7EA" fill-rule="evenodd"/><path d="M45 47H55V57H45Z" fill="#EF9B69" fill-rule="evenodd"/></svg><h2>Guard</h2><p>Verify passes, record visits and report incidents at the gate.</p><a download href="/apps-22/Oikus-Guard.apk">Download Guard · 90 MB</a></article></section>
+<details><summary>How to install on Android</summary><ol><li>Open this page in Chrome on a 64-bit ARM phone running Android 7 or later.</li><li>Tap the button for your role. Open the APK in Downloads.</li><li>These apps are distributed outside Google Play. If prompted, allow installation from your browser only for this install, then turn that permission off.</li><li>Sign in with the account provided by your estate administrator.</li></ol></details>
+<footer>Android only · No ZIP file needed · No iPhone version yet</footer></main></html>"""
+m=json.loads(P("nexus-release.json").read_text())
+n=m["build"]
+if type(n)!=int or n<22: raise ValueError("Invalid build")
+repo="danieldreamworks144-creator/oikus_nexus"
+tag=f"nexus-android-{n}"
+release=json.loads(subprocess.check_output(["curl","-fsSL","--retry","3","--max-time","30",f"https://api.github.com/repos/{repo}/releases/tags/{tag}?check={n}"]))
+if release["tag_name"]!=tag or release.get("draft"):raise ValueError("Release unavailable")
+assets={a["name"]:a for a in release["assets"]}
+page=page.replace("BUILD 22",f"BUILD {n}").replace("/apps-22/",f"/apps-{n}/")
+redirects=[]
+for role in ("Resident","Guard"):
+ name=f"Oikus-{role}.apk"
+ a=assets[name]
+ if not re.fullmatch("[a-f0-9]{64}",m[role]) or a.get("digest")!="sha256:"+m[role]:raise ValueError(role+" digest mismatch")
+ path=f"/apps-{n}/{name}"
+ if path not in page:raise ValueError("Missing download link")
+ url=f"https://github.com/{repo}/releases/download/{tag}/{name}"
+ redirects.append(f"{path} {url} 302!")
+ page=re.sub(f"Download {role} · [0-9]+ MB",f"Download {role} · {round(a['size']/1e6)} MB",page)
+P("public/_redirects").write_text(chr(10).join(redirects)+chr(10))
+P("public/index.html").write_text(page)
+P("public/version.json").write_text(json.dumps(m))
+PY
+'''
+[[headers]]
+for = "/version.json"
+[headers.values]
+Cache-Control = "no-store"
+[[headers]]
+for = "/"
+[headers.values]
+Cache-Control = "no-cache"
