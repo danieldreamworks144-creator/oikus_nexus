@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo 'Nexus API build v3'
+cd "$(dirname "$0")"
+root="$PWD"
+if [[ -d render-app ]]; then
+  mv render-app "$(mktemp -d ./old-render.XXXXXX)/previous"
+fi
+bash oikusnexus-bootstrap.sh render-app
+cd render-app
+for f in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh m13-m18-nexus-staging.sh m19-emergency-services.sh .github/workflows/m20-guard-position.sh; do
+  echo "Building: $f"
+  test -f "$root/$f"
+  bash "$root/$f"
+done
+sed -i 's/impersonatedBy?:string}/impersonatedBy?:string|null}/' apps/api/src/me/identity129.controller.ts
+echo 'packages: [apps/api, packages/shared]' > pnpm-workspace.yaml
+corepack pnpm install --no-frozen-lockfile --prod=false
+corepack pnpm -F @oikusnexus/shared build
+corepack pnpm -F @oikusnexus/api prisma:generate
+corepack pnpm -F @oikusnexus/api build
+test -s apps/api/dist/main.js
+echo 'Nexus API build v3 complete'
