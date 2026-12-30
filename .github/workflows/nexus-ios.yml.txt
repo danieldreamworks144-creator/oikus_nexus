@@ -1,0 +1,52 @@
+name: Nexus iPhone preparation
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [resident, guard]
+    env:
+      CI: '1'
+      EXPO_PUBLIC_API_URL: https://oikus-nexus-api.onrender.com/api/v1
+      ROLE: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate independent iPhone project
+        run: |
+          set -eu
+          bash oikusnexus-bootstrap.sh iphone
+          cd iphone
+          for f in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh m13-m18-nexus-staging.sh m19-emergency-services.sh .github/workflows/m20-guard-position.sh; do bash "../$f"; done
+          cp -R "apps/mobile-$ROLE" "$RUNNER_TEMP/$ROLE"
+          cd "$RUNNER_TEMP/$ROLE"
+          node <<'JS'
+          const fs=require('fs'),a=require('./app.json'),x=a.expo,e=require('./eas.json'),r=process.env.ROLE;
+          if(x.ios.bundleIdentifier!=='com.oikusnexus.'+r||!e.build.simulator.ios.simulator||e.build.testflight.distribution!=='store')throw Error('Check iOS identity and profiles');
+          x.name=r==='resident'?'Oikus Resident':'Oikus Guard';
+          x.ios.supportsTablet=false;
+          x.plugins=x.plugins.filter(p=>p!=='./withVoice127.js');
+          if(!x.plugins.some(p=>(Array.isArray(p)?p[0]:p)==='expo-notifications'))x.plugins.push('expo-notifications');
+          for(const k of ['Camera','Microphone','FaceID','PhotoLibrary','LocationWhenInUse'])if(!x.ios.infoPlist['NS'+k+'UsageDescription'])throw Error(k);
+          fs.writeFileSync('app.json',JSON.stringify(a,null,2));
+          JS
+          npm install --no-audit --no-fund
+          npx --no-install expo export --platform ios --max-workers 2 --output-dir "$RUNNER_TEMP/export-$ROLE"
+          npx --no-install expo prebuild --platform ios --no-install
+          test -f ios/Podfile
+          test -n "$(find ios -name project.pbxproj -print -quit)"
+          tar --exclude=node_modules --exclude=.expo --exclude=ios -czf "$GITHUB_WORKSPACE/$ROLE-ios-source.tgz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Oikus-${{ matrix.app }}-ios-source
+          path: ${{ matrix.app }}-ios-source.tgz
+          retention-days: 7
