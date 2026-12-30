@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo 'Nexus Admin M170'
+cd "$(dirname "$0")"
+root="$PWD"
+if [[ -d render-app ]]; then
+  mv render-app "$(mktemp -d ./old-render.XXXXXX)/previous"
+fi
+bash oikusnexus-bootstrap.sh render-app
+cd render-app
+for f in m{03..09}.sh m10-bootstrap.sh m11-bootstrap.sh m12-resident-bootstrap.sh m13-m18-nexus-staging.sh m19-emergency-services.sh .github/workflows/m20-guard-position.sh; do
+  echo "Building: $f"
+  test -f "$root/$f"
+  bash "$root/$f"
+done
+sed -i 's/<MapView works={works} positions={positions}/<MapView positions={positions} works={works}/' apps/admin/app/incident-map/page.tsx
+bash "$root/m21-estate-3d.sh" "$PWD"
+if ! grep -q '"/subscription"' apps/admin/components/Sidebar.tsx; then
+ sed -i '/^const NAV = \[/a\  { href: "/subscription", label: "Subscription" },' apps/admin/components/Sidebar.tsx
+fi
+grep -q '"/subscription"' apps/admin/components/Sidebar.tsx
+echo 'packages: [apps/admin]' > pnpm-workspace.yaml
+export NEXT_PUBLIC_API_URL=https://oikus-nexus-api.onrender.com/api/v1
+export NEXT_TELEMETRY_DISABLED=1
+corepack pnpm install --no-frozen-lockfile --prod=false
+cd apps/admin
+echo 'module.exports = {reactStrictMode:true,experimental:{cpus:2}};' > next.config.js
+corepack pnpm build
+test -s .next/server/app/subscription/page.js
+test -s .next/server/app/login/page.js
